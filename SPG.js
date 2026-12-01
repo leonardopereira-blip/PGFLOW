@@ -90,9 +90,9 @@ function gerarRelatoriosCompletos() {
 
   // 2. CONSOLIDADO (Geração do Motor de Cruzamento e Cálculo de Tecnologias)
   Logger.log('2. Baixando e processando CONSOLIDADO (Cérebro de Gráfica PCP, Marca e Tecnologia)...');
-  var rawConsolidado = _emularDadosDaPlanilha(_fetchApiData(SPG_CONFIG.urlConsolidado, token, false));
-  var motorConsolidado = _mapearConsolidadoECriarMotor(rawConsolidado, dicEspec);
-  _spgGravarAba_(ss, SPG_CONFIG.abaConsolidado, motorConsolidado.matriz);
+  var rawConsolidado = _spgBaixarConsolidadoIntegral_(token);
+  var motorConsolidado = _mapearConsolidadoECriarMotor(rawConsolidado, dicEspec, _spgCabecalhoConsolidado_(ss));
+  _spgGravarConsolidadoPreservandoLayout_(ss, motorConsolidado.matriz);
   rawConsolidado = null;
 
   // 3. TIRAGEM primeiro, pois as referências da ESPEC passam a usar esta aba como fonte
@@ -118,6 +118,83 @@ function gerarRelatoriosCompletos() {
 
   var segundos = Math.round((new Date().getTime() - inicio) / 1000);
   Logger.log('✅ SUCESSO! Abas cruzadas perfeitamente em ' + segundos + 's.');
+}
+
+// Atualiza apenas ConsolidadoProducao. Reutiliza a ultima Espec consolidada.
+function gerarConsolidadoProducao() {
+  var ss = SpreadsheetApp.openById(SPG_CONFIG.idPlanilha);
+  var token = _spgLogin_();
+  if (!token) throw new Error('Falha na autenticacao SPG.');
+  var cab = _spgCabecalhoConsolidado_(ss);
+  var raw = _spgBaixarConsolidadoIntegral_(token);
+  var dic = _spgLerEspecExistente_(ss);
+  var motor = _mapearConsolidadoECriarMotor(raw, dic, cab);
+  _spgGravarConsolidadoPreservandoLayout_(ss, motor.matriz);
+  Logger.log('ConsolidadoProducao: ' + raw.length + ' registros atualizados.');
+}
+
+function _spgBaixarConsolidadoIntegral_(token) {
+  var raw = _fetchApiData(SPG_CONFIG.urlConsolidado, token, false);
+  if (!raw.length) throw new Error('SPG: consolidado vazio ou indisponivel; aba preservada.');
+  return _emularDadosDaPlanilha(raw);
+}
+
+function _spgCabecalhoConsolidado_(ss) {
+  var aba = ss.getSheetByName(SPG_CONFIG.abaConsolidado);
+  if (!aba || aba.getLastRow() < 1) return [];
+  var cab = aba.getRange(1, 1, 1, aba.getLastColumn()).getValues()[0];
+  while (cab.length && cab[cab.length - 1] === '') cab.pop();
+  if (cab.indexOf('sku') < 0 || cab.indexOf('envio') < 0 ||
+      cab.indexOf('classificacao') < 0 || cab.indexOf('Grafica PCP') < 0 ||
+      cab.indexOf('Grafico') < 0 || cab.indexOf('Editorial') < 0 ||
+      cab.some(function(c) { return typeof c !== 'string' || !c.trim(); }) ||
+      new Set(cab).size !== cab.length) {
+    throw new Error('Cabecalho de ConsolidadoProducao inesperado; aba preservada.');
+  }
+  return cab;
+}
+
+function _spgLerEspecExistente_(ss) {
+  var aba = ss.getSheetByName(SPG_CONFIG.abaEspec);
+  if (!aba || aba.getLastRow() < 2) throw new Error('Aba Espec indisponivel; consolidado preservado.');
+  var cab = aba.getRange(1, 1, 1, aba.getLastColumn()).getValues()[0];
+  var iSku = cab.indexOf('1. ID_Código SKU') + 1;
+  var iGraf = cab.indexOf('Grafico') + 1;
+  var iEdit = cab.indexOf('Editorial') + 1;
+  if (!iSku || !iGraf || !iEdit) throw new Error('Layout Espec inesperado; consolidado preservado.');
+  var n = aba.getLastRow() - 1;
+  var sku = aba.getRange(2, iSku, n, 1).getValues();
+  var graf = aba.getRange(2, iGraf, n, 1).getValues();
+  var edit = aba.getRange(2, iEdit, n, 1).getValues();
+  var dic = Object.create(null);
+  for (var i = 0; i < n; i++) {
+    var chave = String(sku[i][0] || '').trim();
+    if (!chave) continue;
+    var g = graf[i][0] === 'Grafico' ? 'Sim' : graf[i][0] === 'Não Grafico' ? 'Não' : '';
+    var e = edit[i][0] === 'Editorial' ? 'Sim' : edit[i][0] === 'Não Editorial' ? 'Não' : '';
+    if (!dic[chave]) dic[chave] = {isGraphic: g, isEditorial: e};
+    else {
+      if (!dic[chave].isGraphic) dic[chave].isGraphic = g;
+      if (!dic[chave].isEditorial) dic[chave].isEditorial = e;
+    }
+  }
+  return dic;
+}
+
+function _spgGravarConsolidadoPreservandoLayout_(ss, matriz) {
+  if (!matriz || matriz.length < 2 || !matriz[0].length) throw new Error('Consolidado sem dados; aba preservada.');
+  var aba = ss.getSheetByName(SPG_CONFIG.abaConsolidado);
+  if (!aba) { _spgGravarAba_(ss, SPG_CONFIG.abaConsolidado, matriz); return; }
+  var antes = aba.getLastRow();
+  var colunas = matriz[0].length;
+  var cab = _spgCabecalhoConsolidado_(ss);
+  if (cab.length && JSON.stringify(cab) !== JSON.stringify(matriz[0])) throw new Error('Layout divergente; aba preservada.');
+  if (aba.getMaxRows() < matriz.length) aba.insertRowsAfter(aba.getMaxRows(), matriz.length - aba.getMaxRows());
+  if (aba.getMaxColumns() < colunas) aba.insertColumnsAfter(aba.getMaxColumns(), colunas - aba.getMaxColumns());
+  if (!cab.length) aba.getRange(1, 1, 1, colunas).setValues([matriz[0]]).setFontWeight('bold');
+  aba.getRange(2, 1, matriz.length - 1, colunas).setValues(matriz.slice(1));
+  if (antes > matriz.length) aba.getRange(matriz.length + 1, 1, antes - matriz.length, colunas).clearContent();
+  SpreadsheetApp.flush();
 }
 
 // ================== MOTORES DE MAPEAMENTO ==================
@@ -156,9 +233,11 @@ function _fetchApiData(urlBase, token, usaPaginacao) {
   return todosOsDados;
 }
 
-function _mapearConsolidadoECriarMotor(rawConsolidado, dicEspec) {
-  var cabecalhos = [];
-  var indiceColuna = {};
+function _mapearConsolidadoECriarMotor(rawConsolidado, dicEspec, cabecalhoAtual) {
+  var preservarLayout = Array.isArray(cabecalhoAtual) && cabecalhoAtual.length > 0;
+  var cabecalhos = preservarLayout ? cabecalhoAtual.slice() : [];
+  var indiceColuna = Object.create(null);
+  for (var h = 0; h < cabecalhos.length; h++) indiceColuna[cabecalhos[h]] = h;
   var matriz = [];
   
   // Os dicionários abaixo guardam VARIANTES, sem sobrescrever marca/gráfica.
@@ -169,7 +248,7 @@ function _mapearConsolidadoECriarMotor(rawConsolidado, dicEspec) {
   var freqTechKit = {};
   var freqGrafKit = {};
 
-  var classificacoesBloqueadas = ['CONGELADOS', 'INCLUSIVOS', 'PREVIA', 'MONTAGEM-ATHOS-1A-JANELA-MODULARES', 'REENTRADA'];
+  // Importa todos os envios e classificacoes da API, sem filtro de ciclo.
   var graficasPermitidas = [
     'COAN', 'MIDIOGRAF', 'MAXIGRAFICA', 'RICARGRAF', 'RONA', 'REPROSET', 'IPSIS', 'PIFFERPRINT',
     'BERCROM', 'STAR7', 'LOGPRINT', 'WALPRINT', 'POSIGRAF', 'META', 'IMOS', 'LEOGRAF',
@@ -178,12 +257,6 @@ function _mapearConsolidadoECriarMotor(rawConsolidado, dicEspec) {
 
   for (var i = 0; i < rawConsolidado.length; i++) {
     var registro = rawConsolidado[i];
-    
-    var classificacao = String(registro['classificacao'] || '').trim().toUpperCase();
-    var envio = String(registro['envio'] || '').trim().toUpperCase();
-    
-    if (classificacoesBloqueadas.indexOf(classificacao) !== -1) continue;
-    if (envio.indexOf('1') === -1) continue;
     
     var sku = _obterValorSeguro(registro, ['sku', 'SKU', 'skuAtual', 'itemCode']);
     var kit = _obterValorSeguro(registro, ['kitCode', 'kit', 'Kit']);
@@ -239,6 +312,7 @@ function _mapearConsolidadoECriarMotor(rawConsolidado, dicEspec) {
     for (var chave in registro) {
       if (!Object.prototype.hasOwnProperty.call(registro, chave)) continue;
       if (indiceColuna[chave] === undefined) {
+        if (preservarLayout) continue;
         indiceColuna[chave] = cabecalhos.length;
         cabecalhos.push(chave);
       }

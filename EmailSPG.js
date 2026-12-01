@@ -483,7 +483,7 @@ function _emailSpgPacote_(idChamado, apenasMetadados, tipoEmail, tipoObrigatorio
   }
 }
 
-function consultarPacoteEmailSPG(idChamado, opcaoVersao, tipoEmail) {
+function consultarPacoteEmailSPG(idChamado, opcaoVersao, tipoEmail, semPrevia) {
   if (tipoEmail && tipoEmail !== 'reentrada' && tipoEmail !== 'inclusivo') {
     return {status: 'incompleto', anexoValido: false,
       erro: 'Tipo de formalizacao nao reconhecido.'};
@@ -504,13 +504,13 @@ function consultarPacoteEmailSPG(idChamado, opcaoVersao, tipoEmail) {
     // Reaproveita o Excel desta consulta. Navegar na prévia não precisa repetir a API.
     // A prévia é opcional; o envio continua validando o pacote atual no SPG.
     var previaExcel = null, paginaPreviaExcel = null, livroPrevia = null;
-    if (typeof _pfPreviaConjuntoXlsx_ === 'function') {
+    if (semPrevia !== true && typeof _pfPreviaConjuntoXlsx_ === 'function') {
       try {
         livroPrevia = _pfPreviaLivroXlsx_(p.blob);
         previaExcel = _pfPreviaConjuntoXlsx_(p.blob, livroPrevia);
       } catch (erroPrevia) { previaExcel = null; }
     }
-    if (!previaExcel && typeof _pfPreviaXlsx_ === 'function') {
+    if (semPrevia !== true && !previaExcel && typeof _pfPreviaXlsx_ === 'function') {
       try {
         paginaPreviaExcel = _pfPreviaXlsx_(p.blob,
           {aba: 0, linha: 0, coluna: 0, busca: ''}, livroPrevia);

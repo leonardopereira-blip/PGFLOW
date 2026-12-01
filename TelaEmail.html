@@ -1037,25 +1037,44 @@ function avancarParaRevisao() {
     versao:versao,numero:numero,graficas:Object.freeze(grupos.slice())});
   pfConsultaAtual=consulta;
   pfBloquearBusca(true);
-  google.script.run.withSuccessHandler(function(resp) {
-    if(!pfConsultaVigente(consulta))return;
-    pfBloquearBusca(false);
-    if(resp && resp.idChamado && String(resp.idChamado) !== consulta.id) {
-      pfErro('O chamado retornado não corresponde ao solicitado. Consulte novamente antes de enviar.');
-      return;
-    }
-    pfMostrarStatusSPG(resp);
-    if(pfChamadoCancelado) {
-      dadosGlobais={};pfGruposSelecionados=[];pfMostrarPasso(1);
-      return;
-    }
-    if(resp && resp.status==='ok' && resp.anexoValido) pfPrepararRevisao('spg',resp,{},consulta);
-    else pfPerguntarOrigem(resp||{erro:'Resposta vazia do SPG.',anexoValido:false},consulta);
-  }).withFailureHandler(function(erro) {
-    if(!pfConsultaVigente(consulta))return;
-    pfBloquearBusca(false);
-    pfErro('Falha na consulta ao SPG: '+(erro.message||erro));
-  }).consultarPacoteEmailSPG(consulta.id,consulta.versao,consulta.tipo);
+  pfEl('loader1').textContent = 'Consultando o chamado e validando a PPG…';
+  function consultar(semPrevia) {
+    if (!pfConsultaVigente(consulta)) return;
+    var respondida = false;
+    var chamada = google.script.run.withSuccessHandler(function(resp) {
+      if (respondida || !pfConsultaVigente(consulta)) return;
+      respondida = true;
+      pfBloquearBusca(false);
+      if(resp && resp.idChamado && String(resp.idChamado) !== consulta.id) {
+        pfErro('O chamado retornado não corresponde ao solicitado. Consulte novamente antes de enviar.');
+        return;
+      }
+      pfMostrarStatusSPG(resp);
+      if(pfChamadoCancelado) {
+        dadosGlobais={};pfGruposSelecionados=[];pfMostrarPasso(1);
+        return;
+      }
+      if(resp && resp.status==='ok' && resp.anexoValido) pfPrepararRevisao('spg',resp,{},consulta);
+      else pfPerguntarOrigem(resp||{erro:'Resposta vazia do SPG.',anexoValido:false},consulta);
+    }).withFailureHandler(function(erro) {
+      if (respondida || !pfConsultaVigente(consulta)) return;
+      respondida = true;
+      var mensagem = String(erro && (erro.message || erro) || 'Falha desconhecida');
+      var falhaTransporte = /\bHTTP\s*0\b|NetworkError/i.test(mensagem);
+      if (!semPrevia && falhaTransporte) {
+        pfEl('loader1').textContent = 'Reconectando e validando a PPG sem carregar a prévia…';
+        setTimeout(function(){consultar(true);},1500);
+        return;
+      }
+      pfBloquearBusca(false);
+      pfErro(falhaTransporte
+        ? 'A comunicação com o PGFLOW foi interrompida novamente. Não foi possível confirmar a consulta ao SPG. Tente consultar novamente.'
+        : 'Falha na consulta ao SPG: '+mensagem);
+    });
+    if (semPrevia) chamada.consultarPacoteEmailSPG(consulta.id,consulta.versao,consulta.tipo,true);
+    else chamada.consultarPacoteEmailSPG(consulta.id,consulta.versao,consulta.tipo);
+  }
+  consultar(false);
 }
 var pfRemetentePronto = false;
 function pfCarregarRemetentesFormalizacao() {

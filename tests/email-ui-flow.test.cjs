@@ -622,3 +622,33 @@ test('formalizacao: remetente autorizado aparece e segue no payload',()=>{
   s.context.enviarEmail();
   assert.equal(s.pending('dispararEmailPacoteSPG').args[0].remetenteFormalizacao,'joao.alberti@arcoeducacao.com.br');
 });
+
+
+test('HTTP 0 repete somente a consulta sem previa, preservando chamado, versao e graficas',()=>{
+  const s=makeScreen();s.context.avancarParaRevisao();
+  const first=s.reply('consultarPacoteEmailSPG',new Error('NetworkError: Falha na conexão devido a HTTP 0'),true);
+  assert.equal(s.el('pf-avancar').disabled,true);
+  assert.match(s.el('loader1').textContent,/Reconectando/);
+  s.runTimers();
+  assert.equal(s.pending('consultarPacoteEmailSPG').args.join('|'),first.args.join('|')+'|true');
+  s.reply('consultarPacoteEmailSPG',complete);
+  assert.equal(s.el('pf-avancar').disabled,false);
+  assert.equal(s.context.dadosGlobais.anexoHash,'hash3100');
+  assert.equal(s.context.pfGruposSelecionados.join(','),'Teste');
+  assert.equal(s.requests.some(r=>r.method==='dispararEmailPacoteSPG'||r.method==='dispararEmailFinal'),false);
+});
+test('segunda falha de transporte libera nova consulta sem fallback legado ou envio',()=>{
+  const s=makeScreen();s.context.avancarParaRevisao();
+  s.reply('consultarPacoteEmailSPG',new Error('HTTP 0'),true);s.runTimers();
+  s.reply('consultarPacoteEmailSPG',new Error('HTTP 0'),true);s.runTimers();
+  assert.equal(s.requests.filter(r=>r.method==='consultarPacoteEmailSPG').length,2);
+  assert.equal(s.el('pf-avancar').disabled,false);
+  assert.match(s.el('mensagem-erro').textContent,/interrompida novamente/);
+  assert.equal(s.requests.some(r=>r.method==='obterDadosChamado'||r.method==='dispararEmailPacoteSPG'),false);
+});
+test('invalidar consulta durante reconexao cancela a repeticao',()=>{
+  const s=makeScreen();s.context.avancarParaRevisao();
+  s.reply('consultarPacoteEmailSPG',new Error('NetworkError'),true);
+  s.context.pfInvalidarConsulta();s.runTimers();
+  assert.equal(s.requests.filter(r=>r.method==='consultarPacoteEmailSPG').length,1);
+});

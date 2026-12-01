@@ -791,3 +791,17 @@ test('formalizacao: alias ausente ou identidade vazia falham antes de qualquer e
     const p=h.prepare();assert.equal(h.send(p).sucesso,false);assert.equal(h.state.attempts,0);assert.equal(h.state.cache.size,0);
   }
 });
+
+
+test('consulta de recuperacao sem previa mantem PPG validada e hash, sem montar Excel para a interface',()=>{
+  const h=apiHarness();let chamadas=0;
+  h.c._pfPreviaLivroXlsx_=()=>{chamadas++;return {};};
+  h.c._pfPreviaConjuntoXlsx_=()=>{chamadas++;return {abas:[]};};
+  h.c._pfPreviaXlsx_=()=>{chamadas++;return {linhas:[]};};
+  const normal=h.prepare();assert.equal(normal.anexoValido,true);assert.ok(chamadas>0);
+  chamadas=0;
+  const leve=h.c.consultarPacoteEmailSPG('3100','ultima','reentrada',true);
+  assert.equal(leve.anexoValido,true);assert.equal(leve.anexoHash,normal.anexoHash);
+  assert.equal(leve.status,normal.status);assert.equal(chamadas,0);
+  assert.equal(leve.previaExcel,null);assert.equal(leve.paginaPreviaExcel,null);
+});

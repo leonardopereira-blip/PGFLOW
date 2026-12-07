@@ -1,0 +1,57 @@
+name: Auditar sincronia Dev (somente leitura)
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/auditar-dev.yml']
+permissions:
+  contents: read
+jobs:
+  auditar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Comparar HEAD Google sem publicar
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import {createHash} from 'node:crypto';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          try {
+            if (!process.env.CLASPRC_JSON) throw new Error();
+            const config=JSON.parse(fs.readFileSync('.clasp.json','utf8'));
+            if(config.scriptId !== '1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu') throw new Error();
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const remote=await clasp.files.fetchRemote();
+            const {files:local}=await clasp.files.collectLocalFiles();
+            const base=JSON.parse(fs.readFileSync('.github/pgflow-base-google.json','utf8'));
+            if(base.scriptId!==config.scriptId) throw new Error();
+            const key=f=>f.type+':'+f.remotePath;
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const rh=Object.fromEntries(remote.map(f=>[key(f),hash(f.source)]));
+            const lh=Object.fromEntries(local.map(f=>[key(f),hash(f.source)]));
+            const keys=new Set([...Object.keys(rh),...Object.keys(lh),...Object.keys(base.files)]);
+            let same=0,remoteOnly=0,localOnly=0,both=0;
+            for(const k of keys){
+              if(rh[k]===lh[k]) same++;
+              else if(rh[k]===base.files[k]) localOnly++;
+              else if(lh[k]===base.files[k]) remoteOnly++;
+              else both++;
+            }
+            console.log(JSON.stringify({same,remoteOnly,localOnly,both,remoteCount:remote.length,localCount:local.length}));
+          } catch { console.error('Auditoria de leitura do Dev nao concluida.'); process.exitCode=1; }
+          finally { fs.rmSync(authPath,{force:true}); }
+          NODE

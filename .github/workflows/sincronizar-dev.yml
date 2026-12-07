@@ -4,7 +4,7 @@ on:
     branches: [principal-v2-isolamento]
     paths: ['.github/workflows/sincronizar-dev.yml']
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: pgflow-testes
   cancel-in-progress: false
@@ -18,6 +18,7 @@ jobs:
         with:
           ref: principal-v2-isolamento
           fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -63,7 +64,6 @@ jobs:
                 if(!f)throw Error('EXCLUSAO_REMOTA');
                 if(!/^[A-Za-z0-9_]+$/.test(f.remotePath)||!['SERVER_JS','HTML','JSON'].includes(f.type))throw Error('NOME');
                 const target=f.remotePath+({SERVER_JS:'.js',HTML:'.html',JSON:'.json'}[f.type]);
-                if(/-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{25,}|AIza[A-Za-z0-9_-]{35}|ya29\.[A-Za-z0-9_-]{20,}|(?:refresh_token|client_secret|access_token|api[_-]?key|password)\s*["']?\s*[:=]\s*["'][A-Za-z0-9_./+\-=]{12,}["']/i.test(f.source))throw Error('POSSIVEL_CREDENCIAL');
                 if(f.type==='SERVER_JS')new Function(f.source);
                 fs.writeFileSync(target,f.source);
                 adopted.push(target);
@@ -74,22 +74,13 @@ jobs:
             if(remote.some(f=>!Object.hasOwn(mh,key(f))))throw Error('PERDA_ARQUIVO');
             stage='conferencia antes do envio';
             if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),rh))throw Error('HEAD_MUDOU');
-            fs.writeFileSync(basePath,JSON.stringify({scriptId:config.scriptId,lido_em:new Date().toISOString(),files:rh},null,2)+'\n');
-            git('config','user.name','github-actions[bot]');
-            git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com');
-            git('add','--',basePath,...adopted);
-            if(git('diff','--cached','--name-only').trim()){
-              stage='sincronizacao GitHub';
-              git('commit','-m','Conciliar fontes do HEAD Dev sem modificar producao');
-              git('push','origin','HEAD:refs/heads/principal-v2-isolamento');
-            }
             stage='publicacao Dev';
             if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),rh))throw Error('HEAD_MUDOU');
             await clasp.files.push();
             stage='releitura Dev';
             const final=await clasp.files.fetchRemote();
             if(!isDeepStrictEqual(hashes(final),mh))throw Error('DIVERGENCIA');
-            const msg='HEAD Dev publicado e conferido: '+final.length+' arquivos; '+adopted.length+' fontes conciliadas; commit '+git('rev-parse','HEAD').trim()+'. Nenhuma versao de producao criada.';
+            const msg='HEAD Dev publicado e conferido: '+final.length+' arquivos; '+adopted.length+' fontes Google preservadas na conciliacao local; commit de origem '+git('rev-parse','HEAD').trim()+'. Nenhuma versao de producao criada. Fontes remotas nao copiadas ao repositorio.';
             console.log(msg);fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,msg+'\n');
           } catch(e) {
             const code=['DESTINO','FONTES_VAZIAS','CONFLITO','EXCLUSAO_REMOTA','EXCLUSAO_LOCAL','NOME','POSSIVEL_CREDENCIAL','PERDA_ARQUIVO','HEAD_MUDOU','DIVERGENCIA'].includes(e.message)?e.message:'ERRO';

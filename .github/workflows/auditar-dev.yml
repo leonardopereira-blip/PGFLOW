@@ -48,10 +48,20 @@ jobs:
             for(const k of keys){
               if(rh[k]===lh[k]) same++;
               else if(rh[k]===base.files[k]) localOnly++;
-              else if(lh[k]===base.files[k]) remoteOnly++;
+              else if(lh[k]===base.files[k]) { remoteOnly++; if(Object.hasOwn(lh,k)) console.log('Arquivo conhecido alterado no Google: '+k); }
               else both++;
             }
             console.log(JSON.stringify({same,remoteOnly,localOnly,both,remoteCount:remote.length,localCount:local.length}));
+            const combined=remote.filter(f=>/principal|molde/i.test(f.remotePath)).map(f=>f.source).join('\n');
+            for(const nome of ['RICARGRAF','META','MAXIGRAFICA','PIFFERPRINT']){
+              const re=new RegExp(nome,'i');
+              console.log(nome+': referencia em modulo Principal ou molde remoto = '+re.test(combined));
+            }
+            const newFiles=remote.filter(f=>!Object.hasOwn(lh,key(f)));
+            console.log('Arquivos exclusivos do Google: '+newFiles.length);
+            for(const name of ['MoldeRicargrafPrincipalCalc','MoldeMetaPrincipalCalc','MoldeMaxigraficaPrincipalCalc','MoldePifferprintPrincipalCalc','PrincipalSPGSelecao','ValidaPrincipalV2','PrincipalV2']) {
+              if(newFiles.some(f=>f.remotePath===name)) console.log('Modulo esperado exclusivo do Google: '+name);
+            }
           } catch { console.error('Auditoria de leitura do Dev nao concluida.'); process.exitCode=1; }
           finally { fs.rmSync(authPath,{force:true}); }
           NODE

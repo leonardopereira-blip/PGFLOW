@@ -1,0 +1,118 @@
+name: Publicar IMOS STAR7 LOGPRINT V2 Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/publicar-imos-star7-logprint-v2-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Integrar tres novos moldes V2 e preservar os cinco existentes
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --max-old-space-size=4096 --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import vm from 'node:vm';
+          import {createHash} from 'node:crypto';
+          import {execFileSync} from 'node:child_process';
+          import {isDeepStrictEqual} from 'node:util';
+          import {createRequire} from 'node:module';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          const models={
+            IMOS:['1XxMPm1l6Hit9WzLv-lJ5ek_LpcESpJD6','fd745d77a61ceaf1337b90602d8fa6afa410eada2115e4f025a8a2f0d245cc82','Imos'],
+            STAR7:['1yanHv1kJKXdS1iRaf1FF_gjgNFElkr-2','de3a9a08ea46712cfdce777388a6c76e262d39f89c992094bf72cc682fc9b89c','Star7'],
+            LOGPRINT:['1TxT7y30k0PjL-Ho9vxquGpixzFqAFOK3','e3e12654effca51327cf823e51585cf61f7331dc402d4e0bd9f79dbf1cfa6250','Logprint']
+          };
+          const existing={RICARGRAF:'Ricargraf',PIFFERPRINT:'Pifferprint',MAXIGRAFICA:'Maxigrafica',BERCROM:'Bercrom',META:'Meta'};
+          const all={...existing,...Object.fromEntries(Object.entries(models).map(([g,x])=>[g,x[2]]))};
+          let stage='auth';
+          try{
+            const scriptId='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu';
+            const cfg=JSON.parse(fs.readFileSync('.clasp.json','utf8'));
+            if(cfg.scriptId!==scriptId)throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const script=google.script({version:'v1',auth:credentials});
+            const drive=google.drive({version:'v3',auth:credentials});
+            const remote=await clasp.files.fetchRemote();
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const hashes=a=>Object.fromEntries(a.map(f=>[f.type+':'+f.remotePath,hash(f.source)]));
+            const before=hashes(remote);
+            const principal=remote.find(f=>f.remotePath==='PrincipalRicargraf');
+            const ui=remote.find(f=>f.remotePath==='Index');
+            if(!principal||!ui)throw Error('MODULO');
+            for(const [name,[id,expected,label]] of Object.entries(models)){
+              stage='baixar '+name;
+              const resp=await drive.files.get({fileId:id,alt:'media',supportsAllDrives:true},{responseType:'arraybuffer'});
+              const buf=Buffer.from(resp.data);
+              if(createHash('sha256').update(buf).digest('hex')!==expected)throw Error('HASH_MODELO');
+              const temp=path.join(os.tmpdir(),name+'.xlsx');
+              fs.writeFileSync(temp,buf);
+              stage='mapear '+name;
+              const model=label+'PrincipalCalc';
+              execFileSync('node',['--max-old-space-size=6000','tools/mapear-molde.cjs',temp,model],{stdio:'pipe',timeout:150000,maxBuffer:1000000});
+              fs.rmSync(temp,{force:true});
+              const remotePath='Molde'+model, src=fs.readFileSync(remotePath+'.js','utf8');
+              new vm.Script(src);
+              const old=remote.find(f=>f.remotePath===remotePath);
+              if(old)old.source=src;else remote.push({remotePath,type:'SERVER_JS',source:src});
+              console.log('MOLDE '+name+' conferido byte a byte (exceto cadeia de recalculo), '+src.length+' bytes de codigo.');
+            }
+            stage='roteamento';
+            let src=principal.source;
+            const replace=(a,b)=>{if(src.split(a).length!==2)throw Error('ANCORA');src=src.replace(a,b);};
+            replace('var PRINCIPAL_GRAFICAS_V2='+JSON.stringify(Object.keys(existing))+';', 'var PRINCIPAL_GRAFICAS_V2='+JSON.stringify(Object.keys(all))+';');
+            const oldCases=Object.entries(existing).map(([g,x])=>"case '"+g+"':return _molde"+x+"PrincipalCalc_();").join('');
+            const newCases=Object.entries(all).map(([g,x])=>"case '"+g+"':return _molde"+x+"PrincipalCalc_();").join('');
+            replace(oldCases,newCases);
+            new vm.Script(src);
+            principal.source=src;
+            stage='teste roteamento';
+            const ctx={};vm.createContext(ctx);
+            const sel=remote.find(f=>f.remotePath==='PrincipalSPGSelecao');vm.runInContext(sel.source,ctx);
+            vm.runInContext(src,ctx);
+            for(const [g,x] of Object.entries(all)){
+              const file=remote.find(f=>f.remotePath==='Molde'+x+'PrincipalCalc');
+              if(!file||!file.source.includes('function _molde'+x+'PrincipalCalc_('))throw Error('MODULO');
+              ctx['_molde'+x+'PrincipalCalc_']=()=>g;
+            }
+            for(const g of Object.keys(all)){
+              if(ctx._principalMoldeV2_({graficas:[g]})!==g)throw Error('ROTEAMENTO');
+            }
+            let rejected=false;try{ctx._principalMoldeV2_({graficas:['POSIGRAF']});}catch{rejected=true;}if(!rejected)throw Error('BLOQUEIO');
+            if(!ui.source.includes("envio==='V2'?'Gerando calculadora'"))throw Error('ANCORA_UI');
+            const afterLocal=hashes(remote);
+            for(const [k,v] of Object.entries(before))if(k!=='SERVER_JS:PrincipalRicargraf'&&afterLocal[k]!==v)throw Error('PRESERVACAO');
+            console.log('Oito modelos roteados; cinco anteriores, V1, Reentradas e interface preservados; demais bloqueados.');
+            stage='publicacao';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),before))throw Error('HEAD_MUDOU');
+            const wanted=hashes(remote);
+            const body={files:remote.map(f=>({name:f.remotePath,type:f.type,source:f.source}))};
+            console.log('Tamanho do projeto: '+Buffer.byteLength(JSON.stringify(body))+' bytes.');
+            await script.projects.updateContent({scriptId,requestBody:body});
+            stage='releitura';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),wanted))throw Error('DIVERGENCIA');
+            console.log('PUBLICADO DEV: IMOS, STAR7 e LOGPRINT adicionadas; oito graficas habilitadas, demais bloqueadas, '+remote.length+' arquivos conferidos. Producao intacta.');
+          }catch(e){console.error('Falha '+stage+' HTTP '+(e.response?.status||'n/a')+' '+(['DESTINO','MODULO','HASH_MODELO','ANCORA','ANCORA_UI','ROTEAMENTO','BLOQUEIO','HEAD_MUDOU','DIVERGENCIA'].includes(e.message)?e.message:'ERRO'));process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

@@ -1,0 +1,98 @@
+name: Padronizar senha e preservar celulas do molde Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/padronizar-protecao-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Padronizar senha e preservar estilos de bloqueio
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import vm from 'node:vm';
+          import {createHash} from 'node:crypto';
+          import {isDeepStrictEqual} from 'node:util';
+          import {createRequire} from 'node:module';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          const helper="\n// Mantem as permissoes e os estilos do modelo. Somente a senha e substituida.\nfunction _reSpProteger_(xml) {\n  if(xml.indexOf('</sheetData>')<0)throw Error('XML sem sheetData');\n  return xml.replace(/<sheetProtection\\b[^>]*>/g,function(tag){\n    // Uma aba originalmente livre continua livre, inclusive autofiltro.\n    if(!/\\bsheet=\"(?:1|true)\"/.test(tag))return tag;\n    tag=tag.replace(/\\s(?:password|algorithmName|hashValue|saltValue|spinCount)=\"[^\"]*\"/g,'');\n    return tag.replace(/\\/?>$/,function(end){return ' password=\"'+_reSpSenhaHash_(RE_SP_CONFIG.senhaProtecao)+'\"'+end;});\n  });\n}\n// Reescrita de entrada: nao perder estilos (inclusive celulas vazias) nem\n// heranca de linha/coluna. Nao transporta valores/formulas do modelo antigo.\nfunction _reSpPreservarEstilosEntrada_(orig,gerado,minimo){\n  var rr=/<row\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/row>)/g;\n  var cr=/<c\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/c>)/g;\n  function cab(x){return /^<(?:row|c)\\b[^>]*>/.exec(x)[0];}\n  function attr(x,n){var m=new RegExp('\\\\b'+n+'=\"([^\"]*)\"').exec(x);return m?m[1]:null;}\n  function setStyle(tag,style){tag=tag.replace(/\\s+s=\"[^\"]*\"/g,'');return tag.replace(/\\/?>$/,function(end){return ' s=\"'+style+'\"'+end;});}\n  var wanted={};\n  gerado.replace(rr,function(row){var n=Number(attr(cab(row),'r'));if(n>=minimo)wanted[n]=true;return row;});\n  var rows={};\n  orig.replace(rr,function(row){\n    var head=cab(row),n=Number(attr(head,'r'));\n    if(!wanted[n])return row;\n    var cells={};\n    row.replace(cr,function(cell){var h=cab(cell),r=attr(h,'r');if(r)cells[r]=attr(h,'s')||'0';return cell;});\n    rows[n]={head:head,cells:cells};return row;\n  });\n  var cols=_reLpColunas_(orig);\n  return gerado.replace(rr,function(row){\n    var head=cab(row),n=Number(attr(head,'r')),ref=rows[n];\n    if(!ref)return row;\n    var cells={};\n    row.replace(cr,function(cell){\n      var h=cab(cell),r=attr(h,'r');if(!r)return cell;\n      var st=ref.cells[r];\n      if(st===undefined){\n        if(/customFormat=\"(?:1|true)\"/.test(ref.head))st=attr(ref.head,'s')||'0';\n        else {var col=_reLpColuna_(cols,_reSpIdx_(/^[A-Z]+/.exec(r)[0])+1);st=String(col?col.estilo:0);}\n      }\n      cells[r]=cell.replace(h,setStyle(h,st));return cell;\n    });\n    Object.keys(ref.cells).forEach(function(r){\n      if(!Object.prototype.hasOwnProperty.call(cells,r))cells[r]='<c r=\"'+r+'\" s=\"'+ref.cells[r]+'\"/>';\n    });\n    var nh=ref.head.replace(/\\/>$/,'>');\n    return nh+Object.keys(cells).sort(function(a,b){return _reSpIdx_(/^[A-Z]+/.exec(a)[0])-_reSpIdx_(/^[A-Z]+/.exec(b)[0]);}).map(function(r){return cells[r];}).join('')+'</row>';\n  });\n}\n";
+          let stage='auth';
+          try{
+            const scriptId='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu';
+            if(JSON.parse(fs.readFileSync('.clasp.json','utf8')).scriptId!==scriptId)throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const script=google.script({version:'v1',auth:credentials});
+            const remote=await clasp.files.fetchRemote();
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const hashes=a=>Object.fromEntries(a.map(f=>[f.type+':'+f.remotePath,hash(f.source)]));
+            const before=hashes(remote);
+            const server=remote.find(f=>f.remotePath==='ValidaReentradasSPG');
+            const principal=remote.find(f=>f.remotePath==='PrincipalRicargraf');
+            const protection=remote.find(f=>f.remotePath==='ProtecaoLogprint');
+            if(!server||!principal||!protection)throw Error('MODULO');
+            stage='patch';
+            const oldStart=server.source.indexOf('function _reSpProteger_(xml) {');
+            const oldEnd=server.source.indexOf('function _reSpFullCalc_',oldStart);
+            if(oldStart<0||oldEnd<0)throw Error('ANCORA');
+            server.source=server.source.slice(0,oldStart)+helper+'\n'+server.source.slice(oldEnd);
+            const a="var alterCalc={};alterCalc[cp]=_reSpTrocarLinhas_(cpx,5,cr);";
+            if(server.source.split(a).length!==2)throw Error('ANCORA_RE');
+            server.source=server.source.replace(a,"var alterCalc={};alterCalc[cp]=_reSpPreservarEstilosEntrada_(cpx,_reSpTrocarLinhas_(cpx,5,cr),5);");
+            const b="_principalTrocar_(calc,altC,'Especificações',5,nc.especificacoes,2);";
+            if(principal.source.split(b).length!==2)throw Error('ANCORA_PRI');
+            principal.source=principal.source.replace(b,b+"\n  var espPath=_reSpAbaPorNome_(calc,'Especificações');\n  altC[espPath]=_reSpPreservarEstilosEntrada_(calc.mapa[espPath].getDataAsString('UTF-8'),altC[espPath],5);");
+            const d="if(xml===undefined)xml=p.getDataAsString('UTF-8');";
+            if(principal.source.split(d).length!==2)throw Error('ANCORA_ZIP');
+            principal.source=principal.source.replace(d,d+"\n      if(nome==='Calculadora.xlsx')xml=_reSpProteger_(xml);");
+            // A rotina de restauracao ja usa a senha padrao: manter uma unica origem.
+            protection.source=protection.source.replace("_reSpSenhaHash_('PGFLOW2026')","_reSpSenhaHash_(RE_SP_CONFIG.senhaProtecao)");
+            [server,principal,protection].forEach(f=>new vm.Script(f.source));
+            stage='teste';
+            const ctx={};vm.createContext(ctx);
+            vm.runInContext(server.source,ctx);
+            vm.runInContext(protection.source,ctx);
+            const old='<worksheet><sheetData></sheetData><sheetProtection algorithmName="SHA-512" hashValue="old" saltValue="salt" spinCount="100000" sheet="1" autoFilter="0"/></worksheet>';
+            const hashExcel=ctx._reSpSenhaHash_('PGFLOW2026');
+            const got=ctx._reSpProteger_(old);
+            if(got!=='<worksheet><sheetData></sheetData><sheetProtection sheet="1" autoFilter="0" password="'+hashExcel+'"/></worksheet>')throw Error('TESTE_SENHA');
+            const free='<worksheet><sheetData></sheetData><sheetProtection autoFilter="0"/></worksheet>';
+            if(ctx._reSpProteger_(free)!==free)throw Error('TESTE_LIVRE');
+            const orig='<worksheet><cols><col min="1" max="8" style="1"/></cols><sheetData><row r="5" s="3" customFormat="1"><c r="C5" s="2"/><c r="D5" s="4"><v>old</v></c></row><row r="6"><c r="C6" s="5"/></row></sheetData></worksheet>';
+            const generated='<worksheet><cols><col min="1" max="8" style="1"/></cols><sheetData><row r="5"><c r="D5" s="2"><v>123</v></c><c r="E5"><v>456</v></c></row><row r="6"><c r="C6" s="2"><v>789</v></c></row></sheetData></worksheet>';
+            const styled=ctx._reSpPreservarEstilosEntrada_(orig,generated,5);
+            if(!styled.includes('<c r="C5" s="2"/>')||!styled.includes('<c r="D5" s="4"><v>123</v></c>')||!styled.includes('<c r="E5" s="3"><v>456</v></c>')||!styled.includes('<c r="C6" s="5"><v>789</v></c>')||styled.includes('old'))throw Error('TESTE_ESTILO');
+            const now=hashes(remote);
+            for(const [k,v] of Object.entries(before))if(!['SERVER_JS:ValidaReentradasSPG','SERVER_JS:PrincipalRicargraf','SERVER_JS:ProtecaoLogprint'].includes(k)&&now[k]!==v)throw Error('PRESERVACAO');
+            console.log('Testes aprovados: senha padrao, aba livre preservada, estilos de cada linha e celulas vazias preservados; demais fontes intactas.');
+            stage='publicacao';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),before))throw Error('HEAD_MUDOU');
+            await script.projects.updateContent({scriptId,requestBody:{files:remote.map(f=>({name:f.remotePath,type:f.type,source:f.source}))}});
+            stage='releitura';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),now))throw Error('DIVERGENCIA');
+            console.log('PUBLICADO DEV: senha unica e mascara de bloqueio dos modelos em Principal V2 e Reentradas; '+remote.length+' arquivos conferidos; V1 e producao preservadas.');
+          }catch(e){console.error('Falha '+stage+' '+(/^[A-Z_]+$/.test(e.message||'')?e.message:'ERRO')+' HTTP '+(e.response?.status||'n/a'));process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

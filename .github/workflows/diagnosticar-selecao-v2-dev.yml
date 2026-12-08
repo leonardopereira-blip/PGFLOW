@@ -1,0 +1,46 @@
+name: Diagnosticar selecao Principal V2 Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/diagnosticar-selecao-v2-dev.yml']
+permissions:
+  contents: read
+jobs:
+  diagnosticar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ler regra de duplicidade do HEAD Dev
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          try {
+            if(JSON.parse(fs.readFileSync('.clasp.json','utf8')).scriptId!=='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu')throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const remote=await clasp.files.fetchRemote();
+            const p=remote.find(f=>f.remotePath==='PrincipalRicargraf'),ui=remote.find(f=>f.remotePath==='Index');
+            const a=p.source.split('\n'),b=ui.source.split('\n');
+            for(let i=0;i<a.length;i++)if(/_principalPrepararV2_|PRINCIPAL_GRAFICAS_V2|function _principalGraficaV2_|Seleção inválida/.test(a[i])){
+              for(let j=Math.max(0,i-2);j<Math.min(a.length,i+6);j++)if(!/token|secret|password|https?:|[A-Za-z0-9_-]{35,}/i.test(a[j]))console.log('P'+(j+1)+': '+a[j]);
+            }
+            for(let i=0;i<b.length;i++)if((i>=890&&i<=990)||/function trocarEnvioPrincipal|function getCheckedValues|function.*Grafica|function.*SKU|function.*Sku|function.*Principal.*(Filtro|filtro)/.test(b[i])){
+              if(!/token|secret|password|https?:|[A-Za-z0-9_-]{35,}/i.test(b[i]))console.log('UI'+(i+1)+': '+b[i]);
+            }
+          }catch(e){console.error('Falha na leitura Dev');process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

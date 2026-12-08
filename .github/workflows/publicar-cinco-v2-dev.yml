@@ -1,0 +1,130 @@
+name: Publicar cinco calculadoras corrigidas V2 Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/publicar-cinco-v2-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Gerar e publicar cinco moldes internos e progresso V2
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --max-old-space-size=4096 --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import vm from 'node:vm';
+          import {createHash} from 'node:crypto';
+          import {execFileSync} from 'node:child_process';
+          import {isDeepStrictEqual} from 'node:util';
+          import {createRequire} from 'node:module';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          const models={
+            RICARGRAF:['1VZTJTd6lz3KjdVfncZ3oqFpUw4hMpZrH','408e1eedd388cf65744f73a72666c7934b30f276ff9408d5b37e9213c2f190a4','Ricargraf'],
+            PIFFERPRINT:['1qRZ1kU-8u9-e94qMGWBo1BUO-tzGvNwX','0d688df929407baa7d2d67ee7f15a6ba9823b9bc9a37932bd0e29e9f3776db22','Pifferprint'],
+            MAXIGRAFICA:['1G0nz5dDDQvaQemo8ki-_W_bZ0qoXqfdo','750a07cbb948b6b0ea721f6132562506af2c9dce340b919676230659c47314e3','Maxigrafica'],
+            BERCROM:['1-UVPDIGuApQlcocOx3tIZh7E-hvycVT_','b23c9b87e9026aabf613bae04894b2f6cc283fc59808100c1d1af09bf97ec935','Bercrom'],
+            META:['1ZIcusidwFx-FHkn_vZ43VaBx5Q_WSaKF','7012b385a828ad141a07f3d18f667a5dc884d4193520e73bd22125f63a58f632','Meta']
+          };
+          let stage='auth';
+          try{
+            const scriptId='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu';
+            const cfg=JSON.parse(fs.readFileSync('.clasp.json','utf8'));
+            if(cfg.scriptId!==scriptId)throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const script=google.script({version:'v1',auth:credentials});
+            const drive=google.drive({version:'v3',auth:credentials});
+            const remote=await clasp.files.fetchRemote();
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const hashes=a=>Object.fromEntries(a.map(f=>[f.type+':'+f.remotePath,hash(f.source)]));
+            const before=hashes(remote);
+            const principal=remote.find(f=>f.remotePath==='PrincipalRicargraf');
+            const ui=remote.find(f=>f.remotePath==='Index');
+            if(!principal||!ui)throw Error('MODULO');
+            for(const [name,[id,expected,label]] of Object.entries(models)){
+              stage='baixar '+name;
+              const resp=await drive.files.get({fileId:id,alt:'media',supportsAllDrives:true},{responseType:'arraybuffer'});
+              const buf=Buffer.from(resp.data);
+              if(createHash('sha256').update(buf).digest('hex')!==expected)throw Error('HASH_MODELO');
+              const temp=path.join(os.tmpdir(),name+'.xlsx');
+              fs.writeFileSync(temp,buf);
+              stage='mapear '+name;
+              const model=label+'PrincipalCalc';
+              execFileSync('node',['--max-old-space-size=6000','tools/mapear-molde.cjs',temp,model],{stdio:'pipe',timeout:150000,maxBuffer:1000000});
+              fs.rmSync(temp,{force:true});
+              const remotePath='Molde'+model, src=fs.readFileSync(remotePath+'.js','utf8');
+              new vm.Script(src);
+              const old=remote.find(f=>f.remotePath===remotePath);
+              if(old)old.source=src;else remote.push({remotePath,type:'SERVER_JS',source:src});
+              console.log('MOLDE '+name+' conferido byte a byte (exceto cadeia de recalculo), '+src.length+' bytes de codigo.');
+            }
+            stage='roteamento';
+            let src=principal.source;
+            const replace=(a,b)=>{if(src.split(a).length!==2)throw Error('ANCORA');src=src.replace(a,b);};
+            const list=JSON.stringify(Object.keys(models));
+            replace("new Set(['RICARGRAF'])","new Set(PRINCIPAL_GRAFICAS_V2)");
+            replace("tir, 'V2', ['RICARGRAF'], pedido.skus","tir, 'V2', [_principalGraficaV2_(pedido)], pedido.skus");
+            replace("_moldeRicargrafPrincipalCalc_(),skus.length","_principalMoldeV2_(pedido),skus.length");
+            replace("_principalSpgNorm_(pedido.graficas[0])!=='RICARGRAF'","PRINCIPAL_GRAFICAS_V2.indexOf(_principalSpgNorm_(pedido.graficas[0]))<0");
+            replace("Seleção inválida para Principal V2 Ricargraf.","Seleção inválida ou gráfica indisponível para Principal V2.");
+            replace("var lote=_principalPrepararV2_(pedido),dados=lote.dados,livros=lote.livros;","var grafica=_principalGraficaV2_(pedido), lote=_principalPrepararV2_(pedido),dados=lote.dados,livros=lote.livros;");
+            replace("key='principal.v2.'+pedido.hashLote","key='principal.v2.20261208.'+pedido.hashLote");
+            replace("PLANILHA DE PARA PPG RICARGRAF '+suf","PLANILHA DE PARA PPG '+grafica+' '+suf");
+            replace("CALCULADORA FORNECEDOR RICARGRAF - LIVROS PRINCIPAIS COL 2027 '+suf","CALCULADORA FORNECEDOR '+grafica+' - LIVROS PRINCIPAIS COL 2027 '+suf");
+            replace("grafica:'RICARGRAF',marcas:","grafica:grafica,marcas:");
+            replace("O molde Ricargraf comporta até 300 SKUs por calculadora.","O molde comporta até 300 SKUs por calculadora.");
+            src+='\nvar PRINCIPAL_GRAFICAS_V2='+list+';\n'+
+              "function _principalGraficaV2_(pedido){var g=_principalSpgNorm_(pedido&&pedido.graficas&&pedido.graficas[0]);if(!pedido||!Array.isArray(pedido.graficas)||pedido.graficas.length!==1||PRINCIPAL_GRAFICAS_V2.indexOf(g)<0)throw Error('Gráfica indisponível na V2');return g;}\n"+
+              "function _principalMoldeV2_(pedido){var g=_principalGraficaV2_(pedido);switch(g){"+Object.entries(models).map(([g,x])=>"case '"+g+"':return _molde"+x[2]+"PrincipalCalc_();").join('')+"}throw Error('Molde indisponível');}\n";
+            new vm.Script(src);
+            principal.source=src;
+            stage='interface';
+            let html=ui.source;
+            const replaceUI=(a,b)=>{if(html.split(a).length!==2)throw Error('ANCORA_UI');html=html.replace(a,b);};
+            replaceUI("let currStepEl = document.getElementById('stepPrin1');", "let currStepEl = document.getElementById('stepPrin1');\n  var labelPrin=currStepEl.querySelector('.lbl');\n  if(!labelPrin.dataset.labelV1)labelPrin.dataset.labelV1=labelPrin.textContent;\n  labelPrin.textContent=envio==='V2'?'Gerando calculadora':labelPrin.dataset.labelV1;\n  ['stepPrin2','stepPrin3'].forEach(function(id){document.getElementById(id).style.display=envio==='V2'?'none':'';});");
+            replaceUI("[2,3,4].forEach(avancarStepPrin);","avancarStepPrin(4);");
+            for(const m of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)){if(!m[1].includes('<?'))new vm.Script(m[1]);}
+            ui.source=html;
+            stage='teste roteamento';
+            const ctx={};vm.createContext(ctx);
+            const sel=remote.find(f=>f.remotePath==='PrincipalSPGSelecao');vm.runInContext(sel.source,ctx);
+            vm.runInContext(src,ctx);
+            for(const [g,x] of Object.entries(models))ctx['_molde'+x[2]+'PrincipalCalc_']=()=>g;
+            for(const g of Object.keys(models)){
+              const p={graficas:[g]};
+              if(ctx._principalMoldeV2_(p)!==g)throw Error('ROTEAMENTO');
+            }
+            let rejected=false;try{ctx._principalMoldeV2_({graficas:['POSIGRAF']});}catch{rejected=true;}if(!rejected)throw Error('BLOQUEIO');
+            console.log('Roteamento dos cinco modelos e bloqueio dos demais aprovado.');
+            stage='publicacao';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),before))throw Error('HEAD_MUDOU');
+            const wanted=hashes(remote);
+            const body={files:remote.map(f=>({name:f.remotePath,type:f.type,source:f.source}))};
+            console.log('Tamanho do projeto: '+Buffer.byteLength(JSON.stringify(body))+' bytes.');
+            await script.projects.updateContent({scriptId,requestBody:body});
+            stage='releitura';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),wanted))throw Error('DIVERGENCIA');
+            console.log('PUBLICADO DEV: cinco modelos corrigidos, demais bloqueados, progresso unico V2, '+remote.length+' arquivos conferidos. Producao intacta.');
+          }catch(e){console.error('Falha '+stage+' HTTP '+(e.response?.status||'n/a')+' '+(['DESTINO','MODULO','HASH_MODELO','ANCORA','ANCORA_UI','ROTEAMENTO','BLOQUEIO','HEAD_MUDOU','DIVERGENCIA'].includes(e.message)?e.message:'ERRO'));process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

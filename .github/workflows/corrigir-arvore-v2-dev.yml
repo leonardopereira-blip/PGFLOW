@@ -1,0 +1,147 @@
+name: Corrigir arvore Principal V2 no Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/corrigir-arvore-v2-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  corrigir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Corrigir somente modulo Principal V2 e conferir HEAD
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import vm from 'node:vm';
+          import {createHash} from 'node:crypto';
+          import {isDeepStrictEqual} from 'node:util';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          import {createRequire} from 'node:module';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          let stage='auth';
+          try {
+            const scriptId='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu';
+            const cfg=JSON.parse(fs.readFileSync('.clasp.json','utf8'));
+            if(cfg.scriptId!==scriptId)throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const api=google.script({version:'v1',auth:credentials});
+            const remote=await clasp.files.fetchRemote();
+            const mod=remote.find(f=>f.remotePath==='PrincipalRicargraf'&&f.type==='SERVER_JS');
+            if(!mod)throw Error('MODULO');
+            const orig=mod.source;
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const hashes=a=>Object.fromEntries(a.map(f=>[f.type+':'+f.remotePath,hash(f.source)]));
+            const before=hashes(remote);
+            stage='patch';
+            let src=orig;
+            const replace=(a,b)=>{if(src.split(a).length!==2)throw Error('ANCORA');src=src.replace(a,b);};
+            replace('var itemTotal = 0;','var itemTotal = 0, origemPares = new Map();');
+            replace('pares.add(JSON.stringify([marca,kit,sku])); itemTotal+=v.consolidado.quantidade;', 'pares.add(JSON.stringify([marca,kit,sku])); var pk=JSON.stringify([marca,kit,sku]); if(!origemPares.has(pk))origemPares.set(pk,{tir:r,con:rowCon}); itemTotal+=v.consolidado.quantidade;');
+            replace("pares.forEach(function(key){if(!filhos.has(key))throw Error('Kit/SKU sem árvore: '+JSON.parse(key).join(' / '));});", `pares.forEach(function(key){
+              if(filhos.has(key))return;
+              var parts=JSON.parse(key), src=origemPares.get(key), er=especificacoes.get(parts[2]);
+              if(!src||!er)throw Error('Kit/SKU sem fontes confirmadas: '+parts.join(' / '));
+              var kitKey=JSON.stringify(parts.slice(0,2));
+              if(!pais.has(kitKey))pais.set(kitKey,_principalArvoreV2Comprovada_(arv[0],parts,src.con,h,src.tir,tc,er,eh,true));
+              child.push(_principalArvoreV2Comprovada_(arv[0],parts,src.con,h,src.tir,tc,er,eh,false));
+              filhos.add(key);
+            });`);
+            src+=`
+          // Reconstrucao apenas quando a associacao Principal V2 foi confirmada
+          // por Consolidado e Tiragem e o SKU tem especificacao da mesma marca.
+          // Campos nao comprovados permanecem vazios.
+          function _principalArvoreV2Comprovada_(headers,p,c,ch,t,th,e,eh,parent){
+            var cv=function(k){return _principalSpgVal_(c,ch,k);};
+            var tv=function(k){return _principalSpgVal_(t,th,k);};
+            var ev=function(k){return _principalSpgVal_(e,eh,k);};
+            var norm=_principalSpgNorm_;
+            if(norm(cv('marca'))!==p[0]||norm(cv('kitCode'))!==p[1]||norm(cv('sku'))!==p[2]||
+              norm(cv('kitEnvio'))!=='V2'||!_principalSpgIsScope_(c,ch,'V2')||
+              norm(tv('MARCA'))!==p[0]||norm(tv(PRINCIPAL_KIT))!==p[1]||norm(tv(PRINCIPAL_SKU))!==p[2]||
+              norm(ev('2. INF_Marca'))!==p[0]||norm(ev(PRINCIPAL_SKU))!==p[2])throw Error('Fontes de arvore divergentes');
+            var known={'1. ID_Código Kit':cv('kitCode'),'1. ID_Descrição Kit':cv('kitDescricao'),
+              '1. ID_Código somente KIT':tv('1. ID_Código somente KIT'),'2. INF_Marca':cv('marca'),
+              '2. INF_Envio':cv('kitEnvio'),'2. INF_Série':cv('kitSerie')};
+            if(parent){
+              known['13.MAN_Código caixa']=cv('kitBoxCode');
+              known['13. MAN_Quantidade de kits por caixa parda']=cv('kitsPorCaixa');
+              known['13. MAN_Observação de embalagem']=cv('kitInstrucaoManuseio');
+              known['2. INF_Segmento']=tv('2. INF_Segmento');
+              known['2. INF_Usuário']=tv('2. INF_Usuário');
+            }else{
+              known['1. ID_Código SKU']=cv('sku');
+              known['1. ID_Descrição']=cv('skuDescricao');
+              known.GRAFICA=cv('grafica1');
+              known.Tecnologia=cv('tecnologia');
+            }
+            return headers.map(function(label){
+              if(Object.prototype.hasOwnProperty.call(known,label))return known[label];
+              if(parent)return '';
+              // Somente campos de item comuns a Espec e Tiragem.
+              if(/^1\\. ID_ISBN$|^2\\. INF_|^3\\. DIM_E |^3\\. DIM_Peso /.test(label)){
+                var a=ev(label),b=tv(label);return a!==''?a:b;
+              }
+              if(label==='Grafico'||label==='Editorial')return tv(label);
+              return '';
+            });
+          }
+          `;
+            new vm.Script(src);
+            stage='teste regressao';
+            const ctx={};vm.createContext(ctx);
+            const sel=remote.find(f=>f.remotePath==='PrincipalSPGSelecao');
+            if(!sel)throw Error('SELECAO');
+            vm.runInContext(sel.source,ctx);
+            vm.runInContext(src,ctx);
+            vm.runInContext(`
+              (function(){
+                var cH=['versaoId','versaoNumero','edicaoRef','tipo','classificacao','marca','envio','kitCode','kitEnvio','sku','cdDestino','quantidade','grafica1','kitSerie','kitDescricao','skuDescricao','tecnologia','kitBoxCode','kitsPorCaixa','kitInstrucaoManuseio'];
+                var c=['1','2','V2-27-TEST-PRINCIPAL','OFICIAL','PRINCIPAL','TEST','V2','KIT1','V2','SKU1','CD1',10,'RICARGRAF','8 ANO','KIT DESC','SKU DESC','PLANA','BOX',2,'INSTRUCAO'];
+                var tH=['MARCA','GRAFICA',PRINCIPAL_KIT,PRINCIPAL_SKU,'15. DES_CD envio','16. TIR_Item','Tecnologia','1. ID_Descrição Kit','1. ID_Código somente KIT','2. INF_Usuário'];
+                var t=['TEST','RICARGRAF','KIT1','SKU1','CD1',10,'PLANA','KIT DESC','KIT1','ALUNO'];
+                var eH=[PRINCIPAL_SKU,'2. INF_Marca','2. INF_Tipo de material','3. DIM_E (mm)'];
+                var e=['SKU1','TEST','LIVRO',7];
+                var aH=[PRINCIPAL_KIT,PRINCIPAL_SKU,'2. INF_Marca','2. INF_Envio','1. ID_Descrição','13.MAN_Código caixa','13. MAN_Quantidade de kits por caixa parda','3. DIM_E (mm)'];
+                var p={skus:['SKU1'],marcas:['TEST'],series:['8 ANO']};
+                var out=_principalDadosV2_([cH,c],[tH,t],[eH,e],[aH],p);
+                if(out.arvore.linhas.length!==2||out.arvore.linhas[0][1]!==''||out.arvore.linhas[0][5]!=='BOX'||out.arvore.linhas[1][1]!=='SKU1'||out.arvore.linhas[1][7]!==7||out.total!==10)throw Error('TESTE_FALLBACK');
+                var existing=['KIT1','SKU1','TEST','V2','EXISTENTE','','',8];
+                var out2=_principalDadosV2_([cH,c],[tH,t],[eH,e],[aH,existing],p);
+                if(out2.arvore.linhas.length!==1||out2.arvore.linhas[0][4]!=='EXISTENTE')throw Error('TESTE_PRESERVAR');
+                var rejected=false;try{_principalDadosV2_([cH,c],[tH,t],[eH],[aH],p);}catch(err){rejected=true;}
+                if(!rejected)throw Error('TESTE_SEM_ESPEC');
+              })();
+            `,ctx);
+            console.log('Testes de regressao: ausencia de arvore, preservacao de dados existentes e bloqueio sem especificacao aprovados.');
+            stage='publicacao';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),before))throw Error('HEAD_MUDOU');
+            mod.source=src;
+            const wanted=hashes(remote);
+            await api.projects.updateContent({scriptId,requestBody:{files:remote.map(f=>({name:f.remotePath,type:f.type,source:f.source}))}});
+            stage='releitura';
+            const after=hashes(await clasp.files.fetchRemote());
+            if(!isDeepStrictEqual(after,wanted))throw Error('DIVERGENCIA');
+            console.log('PUBLICADO DEV: '+remote.length+' arquivos conferidos; somente PrincipalRicargraf alterado; nenhuma versao de producao criada.');
+          }catch(e){console.error('Falha '+stage+' '+(e.message||'').match(/^(DESTINO|MODULO|ANCORA|SELECAO|HEAD_MUDOU|DIVERGENCIA|TESTE_[A-Z_]+)$/)?.[0]);process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

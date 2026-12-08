@@ -1,0 +1,47 @@
+name: Diagnosticar especificacao duplicada Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/diagnosticar-espec-dev.yml']
+permissions:
+  contents: read
+jobs:
+  diagnosticar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ler regra de duplicidade do HEAD Dev
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          try {
+            if(JSON.parse(fs.readFileSync('.clasp.json','utf8')).scriptId!=='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu')throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const remote=await clasp.files.fetchRemote();
+            for(const f of remote.filter(f=>/principal/i.test(f.remotePath)&&f.type==='SERVER_JS')){
+              const lines=f.source.split('\n');
+              for(let i=0;i<lines.length;i++){
+                if(/especifica.{0,10} duplicad/i.test(lines[i])){
+                  console.log('MODULO '+f.remotePath+' LINHA '+(i+1));
+                  for(let j=Math.max(0,i-16);j<Math.min(lines.length,i+17);j++) console.log((j+1)+': '+lines[j]);
+                }
+              }
+            }
+          }catch(e){console.error('Falha na leitura Dev');process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

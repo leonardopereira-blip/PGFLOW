@@ -1,0 +1,100 @@
+name: Corrigir selecao e geracao Principal V2 Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/corrigir-selecao-principal-v2-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  corrigir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Corrigir selecao de graficas e interface V2
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import vm from 'node:vm';
+          import {createHash} from 'node:crypto';
+          import {isDeepStrictEqual} from 'node:util';
+          import {createRequire} from 'node:module';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          let stage='auth';
+          try{
+            const scriptId='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu';
+            if(JSON.parse(fs.readFileSync('.clasp.json','utf8')).scriptId!==scriptId)throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const api=google.script({version:'v1',auth:credentials});
+            const remote=await clasp.files.fetchRemote();
+            const mod=remote.find(f=>f.remotePath==='PrincipalRicargraf'&&f.type==='SERVER_JS');
+            const sel=remote.find(f=>f.remotePath==='PrincipalSPGSelecao');
+            const ui=remote.find(f=>f.remotePath==='Index');
+            if(!mod||!sel||!ui)throw Error('MODULO');
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const hashes=a=>Object.fromEntries(a.map(f=>[f.type+':'+f.remotePath,hash(f.source)]));
+            const before=hashes(remote);
+            stage='patch';
+            let src=mod.source,html=ui.source;
+            function rep(str,a,b){if(str.split(a).length!==2)throw Error('ANCORA');return str.replace(a,b);}
+            src=rep(src,'function gerarPrincipalRicargrafV2(pedido) {','function _principalGerarUmaV2_(pedido) {');
+            src+="\nfunction _principalNormalizarPedidoV2_(pedido){\n  if(!pedido||typeof pedido!=='object')throw Error('Seleção V2 ausente. Atualize os filtros.');\n  if(pedido.envio&&_principalSpgNorm_(pedido.envio)!=='V2')throw Error('Envio incorreto para Principal V2.');\n  var arr=function(v){return Array.isArray(v)?Array.from(new Set(v.map(_principalSpgNorm_).filter(Boolean))):[];};\n  var p=Object.assign({},pedido,{envio:'V2',graficas:arr(pedido.graficas),skus:arr(pedido.skus),marcas:arr(pedido.marcas),series:arr(pedido.series),tecnologias:arr(pedido.tecnologias)});\n  if(!p.graficas.length)throw Error('Selecione pelo menos uma gráfica na V2.');\n  var invalidas=p.graficas.filter(function(g){return PRINCIPAL_GRAFICAS_V2.indexOf(g)<0;});\n  if(invalidas.length)throw Error('Gráfica sem calculadora V2: '+invalidas.join(', ')+'.');\n  if(!p.skus.length)throw Error('Nenhum SKU disponível para os filtros selecionados.');\n  if(!/^[\\w-]{10,80}$/.test(String(p.hashLote||'')))throw Error('Identificador do lote inválido. Gere uma nova calculadora.');\n  p.hashLote=String(p.hashLote);\n  return p;\n}\n// Distribui somente os SKUs efetivamente pertencentes a cada grafica selecionada,\n// respeitando o ciclo V2 e os filtros. Nunca usa o molde de outra grafica.\nfunction _principalDividirPedidoV2_(p,con){\n  var h=_principalSpgCab_(con,['grafica1','sku','marca','kitSerie','envio','kitEnvio','tipo','classificacao','edicaoRef']);\n  var gs=new Set(p.graficas),ss=new Set(p.skus),ms=new Set(p.marcas),sr=new Set(p.series),achados=new Set(),porGrafica=new Map();\n  p.graficas.forEach(function(g){porGrafica.set(g,new Set());});\n  con.slice(1).forEach(function(r){\n    if(!_principalSpgIsScope_(r,h,'V2'))return;\n    var val=function(n){return _principalSpgNorm_(_principalSpgVal_(r,h,n));};\n    var g=val('grafica1'),sku=val('sku');\n    if(!gs.has(g)||!ss.has(sku)||(ms.size&&!ms.has(val('marca')))||(sr.size&&!sr.has(val('kitSerie'))))return;\n    porGrafica.get(g).add(sku);achados.add(sku);\n  });\n  var ausentes=p.skus.filter(function(s){return !achados.has(s);});\n  if(ausentes.length)throw Error('SKUs fora da seleção V2: '+ausentes.slice(0,10).join(', ')+(ausentes.length>10?' e outros':'')+'. Atualize os filtros.');\n  var lotes=[];\n  porGrafica.forEach(function(skus,g){\n    if(!skus.size)return;\n    var id=p.hashLote.slice(0,60)+'-'+g;\n    lotes.push(Object.assign({},p,{graficas:[g],skus:Array.from(skus),hashLote:id}));\n  });\n  if(!lotes.length)throw Error('Nenhum SKU da V2 corresponde à seleção.');\n  return lotes;\n}\nfunction gerarPrincipalRicargrafV2(pedido){\n  var p=_principalNormalizarPedidoV2_(pedido);\n  if(p.graficas.length===1)return _principalGerarUmaV2_(p);\n  var ss=SpreadsheetApp.openById(CONFIG_LAYOUT.idPlanilha);\n  var con=_principalLinhas_(ss,'ConsolidadoProducao','sku',new Set(p.skus));\n  var lotes=_principalDividirPedidoV2_(p,con),resumo=[],avisos=[];\n  lotes.forEach(function(lote){\n    try{\n      var r=_principalGerarUmaV2_(lote);\n      if(!r||!r.sucesso)throw Error(r&&r.erro||'Geração não confirmada.');\n      resumo=resumo.concat(r.resumo||[]);\n    }catch(e){avisos.push(lote.graficas[0]+': '+String(e.message||e));}\n  });\n  if(!resumo.length)return {sucesso:false,erro:avisos.join(' | ')||'Nenhum arquivo gerado.'};\n  return {sucesso:true,resumo:resumo,avisos:avisos};\n}\n";
+            html=rep(html,"const envio = document.getElementById('envioPrincipal').value;\n  if (envio === 'V2' && !getCheckedValues('chk-tech').length) {","const envio = document.getElementById('envioPrincipal').value;\n  if (envio === 'V2' && !getCheckedValues('chk-grafica').length) {\n    var msg=document.getElementById('msgFasePrincipal');msg.textContent='Selecione pelo menos uma gráfica.';msg.style.display='block';return;\n  }\n  if (envio === 'V2' && !getCheckedValues('chk-tech').length) {");
+            // Selecionar SKU nao deve ampliar graficas explicitamente escolhidas.
+            const autoG=/selG\s*=\s*\[\.\.\.new Set\(rowsK\.map\(d\s*=>\s*d\.grafica\)\)\]\.filter\(Boolean\);/g;
+            if([...html.matchAll(autoG)].length!==1)throw Error('ANCORA_FILTRO');
+            html=html.replace(autoG,"if (document.getElementById('envioPrincipal').value !== 'V2' || !selG.length) selG = [...new Set(rowsK.map(d=>d.grafica))].filter(Boolean);");
+            html=rep(html,"_resumoPrin = res.resumo;\n      avancarStepPrin(4);","_resumoPrin = res.resumo;\n      avancarStepPrin(4);\n      if(res.avisos&&res.avisos.length){const aviso=document.getElementById('erroTrackerPrin');aviso.textContent=res.avisos.join(' | ');aviso.style.display='block';}");
+            if(!html.includes("envio==='V2'?'Gerando calculadora'"))throw Error('PROGRESSO');
+            new vm.Script(src);
+            for(const m of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)){if(!m[1].includes('<?'))new vm.Script(m[1]);}
+            ui.source=html;
+            stage='teste';
+            const ctx={};vm.createContext(ctx);vm.runInContext(sel.source,ctx);vm.runInContext(src,ctx);
+            vm.runInContext(`
+              (function(){
+                var base={envio:'V2',graficas:['BERCROM','META','BERCROM'],skus:['S1','S2'],marcas:['SAS'],series:['INF 4'],tecnologias:['PLANA'],hashLote:'validacao-lote-1'};
+                var p=_principalNormalizarPedidoV2_(base);
+                var h=['grafica1','sku','marca','kitSerie','envio','kitEnvio','tipo','classificacao','edicaoRef'];
+                function r(g,s,m,e){return [g,s,m,'INF 4',e,e,'OFICIAL','PRINCIPAL',e+'-27-SAS-PRINCIPAL'];}
+                var con=[h,r('BERCROM','S1','SAS','V2'),r('META','S2','SAS','V2'),r('META','S1','SAS','V1'),r('META','S1','COC','V2')];
+                var l=_principalDividirPedidoV2_(p,con);
+                if(l.length!==2||l[0].graficas[0]!=='BERCROM'||l[0].skus.join()!=='S1'||l[1].graficas[0]!=='META'||l[1].skus.join()!=='S2'||l[0].hashLote===l[1].hashLote)throw Error('TESTE_LOTES');
+                var blocked=false;try{_principalNormalizarPedidoV2_(Object.assign({},base,{graficas:['POSIGRAF']}));}catch(e){blocked=/sem calculadora/.test(e.message);}if(!blocked)throw Error('TESTE_BLOQUEIO');
+                blocked=false;try{_principalDividirPedidoV2_(Object.assign({},p,{skus:['S3']}),con);}catch(e){blocked=/fora da seleção/.test(e.message);}if(!blocked)throw Error('TESTE_SKU');
+                if(_principalNormalizarPedidoV2_(Object.assign({},base,{envio:undefined,graficas:[' Bercrom ','BERCROM']})).graficas.join()!=='BERCROM')throw Error('TESTE_NORMALIZACAO');
+              })();
+            `,ctx);
+            if(!src.includes('function _principalMioloPadraoV2_')||!src.includes('_reSpPreservarEstilosEntrada_')||!src.includes('miolosPadrao'))throw Error('PRESERVACAO');
+            const now=hashes(remote);
+            for(const [k,v] of Object.entries(before))if(k!=='HTML:Index'&&now[k]!==v)throw Error('PRESERVACAO');
+            console.log('Testes aprovados: selecao multipla separada por grafica e SKU, duplicatas normalizadas, filtros V2 preservados, graficas sem molde bloqueadas.');
+            stage='publicacao';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),before))throw Error('HEAD_MUDOU');
+            mod.source=src;
+            const wanted=hashes(remote);
+            await api.projects.updateContent({scriptId,requestBody:{files:remote.map(f=>({name:f.remotePath,type:f.type,source:f.source}))}});
+            stage='releitura';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),wanted))throw Error('DIVERGENCIA');
+            console.log('PUBLICADO DEV: selecao Principal V2 corrigida; '+remote.length+' arquivos conferidos; demais fontes e producao preservadas.');
+          }catch(e){if(stage==='teste')console.error('Diagnostico de teste sintetico: '+String(e.message));console.error('Falha '+stage+' '+(/^[A-Z_]+$/.test(e.message||'')?e.message:'ERRO')+' HTTP '+(e.response?.status||'n/a'));process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

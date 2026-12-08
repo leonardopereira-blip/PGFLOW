@@ -55,8 +55,12 @@ jobs:
             const p=remote.find(f=>f.remotePath==='PrincipalRicargraf');
             if(!p)throw Error('MODULO');
             const lines=p.source.split('\n');
-            const hits=lines.map((l,i)=>({l,i})).filter(x=>/sem árvore|sem arvore|sem [áa]rvore|_principalDadosV2_|_principalPrepararV2_|arvore/i.test(x.l));
-            for(const {i} of hits.slice(0,65)){
+            for(let i=39;i<100 && i<lines.length;i++){
+              const l=lines[i];
+              if(/token|secret|password|api.?key|bearer|https?:|[A-Za-z0-9_-]{35,}/i.test(l))continue;
+              console.log('L'+(i+1)+': '+l.slice(0,650));
+            }
+            for(let i=180;i<198 && i<lines.length;i++){
               const l=lines[i];
               if(/token|secret|password|api.?key|bearer|https?:|[A-Za-z0-9_-]{35,}/i.test(l))continue;
               console.log('L'+(i+1)+': '+l.slice(0,650));

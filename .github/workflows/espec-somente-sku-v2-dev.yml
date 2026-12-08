@@ -1,0 +1,99 @@
+name: Especificacao Principal V2 somente SKU Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/espec-somente-sku-v2-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  corrigir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Corrigir regra V2 e conferir HEAD
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import vm from 'node:vm';
+          import {createHash} from 'node:crypto';
+          import {isDeepStrictEqual} from 'node:util';
+          import {createRequire} from 'node:module';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          let stage='auth';
+          try{
+            const scriptId='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu';
+            if(JSON.parse(fs.readFileSync('.clasp.json','utf8')).scriptId!==scriptId)throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const api=google.script({version:'v1',auth:credentials});
+            const remote=await clasp.files.fetchRemote();
+            const mod=remote.find(f=>f.remotePath==='PrincipalRicargraf'&&f.type==='SERVER_JS');
+            const sel=remote.find(f=>f.remotePath==='PrincipalSPGSelecao');
+            if(!mod||!sel)throw Error('MODULO');
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const hashes=a=>Object.fromEntries(a.map(f=>[f.type+':'+f.remotePath,hash(f.source)]));
+            const before=hashes(remote);
+            stage='patch';
+            let src=mod.source;
+            const replace=(a,b)=>{if(src.split(a).length!==2)throw Error('ANCORA');src=src.replace(a,b);};
+            replace('var itemTotal = 0, origemPares = new Map(), graficasEspec = new Map();','var itemTotal = 0, origemPares = new Map();');
+            replace("var grafEspec=_principalSpgNorm_(_principalSpgVal_(r,tc,'GRAFICA')); if(!grafEspec||grafEspec==='-')throw Error('Gráfica de tiragem ausente: '+sku); if(graficasEspec.has(sku)&&graficasEspec.get(sku)!==grafEspec)throw Error('Gráfica ambígua na seleção: '+sku); graficasEspec.set(sku,grafEspec); marcas.set(sku,marca); vistos.add(sku);","marcas.set(sku,marca); vistos.add(sku);");
+            replace("var eh=_principalSpgCab_(espec,[PRINCIPAL_SKU,'2. INF_Marca']), especificacoes=new Map(), candidatasEspec=new Map();","var eh=_principalSpgCab_(espec,[PRINCIPAL_SKU]), especificacoes=new Map();");
+            replace("if(!vistos.has(sku)||_principalSpgNorm_(_principalSpgVal_(r,eh,'2. INF_Marca'))!==marcas.get(sku))return;","if(!vistos.has(sku)||especificacoes.has(sku))return;");
+            replace("if(!candidatasEspec.has(sku))candidatasEspec.set(sku,[]);\n    candidatasEspec.get(sku).push(r);","// A especificação é única por SKU. A primeira ocorrência na base é suficiente.\n    especificacoes.set(sku,r);");
+            replace("vistos.forEach(function(s){especificacoes.set(s,_principalEscolherEspecificacaoV2_(candidatasEspec.get(s)||[],eh,s,graficasEspec.get(s),tecnologias.get(s)));});","vistos.forEach(function(s){if(!especificacoes.has(s))throw Error('Especificação ausente: '+s);});");
+            replace("norm(ev('2. INF_Marca'))!==p[0]||norm(ev(PRINCIPAL_SKU))!==p[2]","norm(ev(PRINCIPAL_SKU))!==p[2]");
+            const obsolete=/\nfunction _principalEscolherEspecificacaoV2_\([^)]*\)\{[\s\S]*?\n[ \t]*return first;\n[ \t]*\}/g;
+            if([...src.matchAll(obsolete)].length!==1)throw Error('ANCORA_HELPER');
+            src=src.replace(obsolete,'');
+            if(/candidatasEspec|graficasEspec|_principalEscolherEspecificacaoV2_/.test(src))throw Error('REGRA_ANTIGA');
+            new vm.Script(src);
+            stage='teste';
+            const ctx={};vm.createContext(ctx);vm.runInContext(sel.source,ctx);vm.runInContext(src,ctx);
+            vm.runInContext("(function(){"+
+              "var sku='SAS27LPASD14202BRBAH00';"+
+              "var cH=['versaoId','versaoNumero','edicaoRef','tipo','classificacao','marca','envio','kitCode','kitEnvio','sku','cdDestino','quantidade','grafica1','kitSerie','kitDescricao','skuDescricao','tecnologia','kitBoxCode','kitsPorCaixa','kitInstrucaoManuseio'];"+
+              "var con=['1','2','V2-27-TEST-PRINCIPAL','OFICIAL','PRINCIPAL','SAS','V2','KIT1','V2',sku,'CD1',10,'BERCROM','8 ANO','KIT DESC','SKU DESC','PLANA','BOX',2,'INSTRUCAO'];"+
+              "var tH=['MARCA','GRAFICA',PRINCIPAL_KIT,PRINCIPAL_SKU,'15. DES_CD envio','16. TIR_Item','Tecnologia','1. ID_Descrição Kit','1. ID_Código somente KIT','2. INF_Usuário'];"+
+              "var t=['SAS','BERCROM','KIT1',sku,'CD1',10,'PLANA','KIT DESC','KIT1','ALUNO'];"+
+              "var eH=[PRINCIPAL_SKU,'2. INF_Marca','2. INF_Envio','GRAFICA','Tecnologia','3. DIM_E (mm)'];"+
+              "var a=[sku,'OUTRA','V1','-','DIGITAL',7],b=[sku,'SAS','V2','BERCROM','PLANA',8];"+
+              "var aH=[PRINCIPAL_KIT,PRINCIPAL_SKU,'2. INF_Marca','2. INF_Envio','1. ID_Descrição','13.MAN_Código caixa','13. MAN_Quantidade de kits por caixa parda','3. DIM_E (mm)'];"+
+              "var p={graficas:['BERCROM'],skus:[sku],marcas:['SAS'],series:['8 ANO']};"+
+              "var run=function(rows){return _principalDadosV2_([cH,con],[tH,t],[eH].concat(rows),[aH],p);};"+
+              "var out=run([a,b,a.slice()]);"+
+              "if(out.total!==10||out.arvore.linhas.length!==2||out.arvore.linhas[1][1]!==sku||out.arvore.linhas[1][7]!==7)throw Error('TESTE_PRIMEIRA_OCORRENCIA');"+
+              "var rev=run([b,a]);if(rev.total!==10||rev.arvore.linhas[1][7]!==8)throw Error('TESTE_ORDEM');"+
+              "var one=run([a]);if(one.total!==10||one.arvore.linhas[1][7]!==7)throw Error('TESTE_SKU_UNICO');"+
+              "var blocked=false;try{run([]);}catch(e){blocked=/Especificação ausente/.test(e.message);}if(!blocked)throw Error('TESTE_SKU_AUSENTE');"+
+              "})();",ctx);
+            console.log('Testes aprovados: busca por SKU, primeira ocorrencia, duplicatas com marca/grafica/tecnologia/ciclo distintos, tiragem preservada e SKU ausente.');
+            stage='publicacao';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),before))throw Error('HEAD_MUDOU');
+            mod.source=src;
+            const wanted=hashes(remote);
+            await api.projects.updateContent({scriptId,requestBody:{files:remote.map(f=>({name:f.remotePath,type:f.type,source:f.source}))}});
+            stage='releitura';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),wanted))throw Error('DIVERGENCIA');
+            console.log('PUBLICADO DEV: '+remote.length+' arquivos conferidos; somente PrincipalRicargraf alterado; producao preservada.');
+          }catch(e){if(stage==='teste')console.error('Diagnostico de teste sintetico: '+String(e.message));console.error('Falha '+stage+' '+(/^[A-Z_]+$/.test(e.message||'')?e.message:'ERRO')+' HTTP '+(e.response?.status||'n/a'));process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

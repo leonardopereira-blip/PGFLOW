@@ -52,11 +52,14 @@ jobs:
               }
             }
             stage='Drive';
+            const info=await credentials.getAccessToken();
+            if(info.token){
+              try { const ti=await credentials.getTokenInfo(info.token); console.log('Permissao de leitura Drive: '+ti.scopes.some(x=>x==='https://www.googleapis.com/auth/drive'||x==='https://www.googleapis.com/auth/drive.readonly'||x==='https://www.googleapis.com/auth/drive.file')); } catch {}
+            }
             const drive=google.drive({version:'v3',auth:credentials});
             for(const [name,sha] of Object.entries(expected)){
               const title='PGFLOW DEV - '+name+' V2 - 20261208';
-              const q="trashed = false and name = '"+title+"'";
-              const list=await drive.files.list({q,fields:'files(id,name,size,sha256Checksum)',pageSize:20});
+              const list=await drive.files.list({q:"trashed = false and name = '"+title+"'",fields:'files(id,name,size,sha256Checksum)',pageSize:20});
               if(list.data.files.length!==1)throw Error('MODELO_NAO_UNICO');
               const file=list.data.files[0];
               const resp=await drive.files.get({fileId:file.id,alt:'media'},{responseType:'arraybuffer'});

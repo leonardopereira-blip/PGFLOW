@@ -89,12 +89,12 @@ jobs:
               "var d=b.slice();d[2]='V1';d[5]=9;if(choose([d,b],'BERCROM','PLANA')!==b)throw Error('TESTE_CICLO');"+
               "blocked=false;try{choose([a,b],'OUTRA','PLANA');}catch(e){blocked=true;}if(!blocked)throw Error('TESTE_OUTRA_GRAFICA');"+
               "var cH=['versaoId','versaoNumero','edicaoRef','tipo','classificacao','marca','envio','kitCode','kitEnvio','sku','cdDestino','quantidade','grafica1','kitSerie','kitDescricao','skuDescricao','tecnologia','kitBoxCode','kitsPorCaixa','kitInstrucaoManuseio'];"+
-              "var con=['1','2','V2-27-TEST-PRINCIPAL','OFICIAL','PRINCIPAL','SAS','V2','KIT1','V2',a[0],'CD1',10,'RICARGRAF','8 ANO','KIT DESC','SKU DESC','PLANA','BOX',2,'INSTRUCAO'];"+
+              "var con=['1','2','V2-27-TEST-PRINCIPAL','OFICIAL','PRINCIPAL','SAS','V2','KIT1','V2',a[0],'CD1',10,'BERCROM','8 ANO','KIT DESC','SKU DESC','PLANA','BOX',2,'INSTRUCAO'];"+
               "var tH=['MARCA','GRAFICA',PRINCIPAL_KIT,PRINCIPAL_SKU,'15. DES_CD envio','16. TIR_Item','Tecnologia','1. ID_Descrição Kit','1. ID_Código somente KIT','2. INF_Usuário'];"+
-              "var t=['SAS','RICARGRAF','KIT1',a[0],'CD1',10,'PLANA','KIT DESC','KIT1','ALUNO'];"+
+              "var t=['SAS','BERCROM','KIT1',a[0],'CD1',10,'PLANA','KIT DESC','KIT1','ALUNO'];"+
               "var eH=[PRINCIPAL_SKU,'2. INF_Marca','2. INF_Envio','GRAFICA','Tecnologia','3. DIM_E (mm)'];"+
               "var aH=[PRINCIPAL_KIT,PRINCIPAL_SKU,'2. INF_Marca','2. INF_Envio','1. ID_Descrição','13.MAN_Código caixa','13. MAN_Quantidade de kits por caixa parda','3. DIM_E (mm)'];"+
-              "var ric=b.slice();ric[3]='RICARGRAF';var out=_principalDadosV2_([cH,con],[tH,t],[eH,a,ric],[aH],{skus:[a[0]],marcas:['SAS'],series:['8 ANO']});"+
+              "var out=_principalDadosV2_([cH,con],[tH,t],[eH,a,b],[aH],{graficas:['BERCROM'],skus:[a[0]],marcas:['SAS'],series:['8 ANO']});"+
               "if(out.total!==10||out.arvore.linhas.length!==2||out.arvore.linhas[1][1]!==a[0])throw Error('TESTE_INTEGRACAO');"+
               "})();",ctx);
             console.log('Testes aprovados: grafica selecionada, duplicatas identicas, conflito tecnico, isolamento V2, grafica alheia e integracao De-Para.');

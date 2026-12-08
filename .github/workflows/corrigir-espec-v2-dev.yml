@@ -1,0 +1,111 @@
+name: Corrigir especificacao Principal V2 Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/corrigir-espec-v2-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  corrigir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Corrigir regra V2 e conferir HEAD
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import vm from 'node:vm';
+          import {createHash} from 'node:crypto';
+          import {isDeepStrictEqual} from 'node:util';
+          import {createRequire} from 'node:module';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          let stage='auth';
+          try{
+            const scriptId='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu';
+            if(JSON.parse(fs.readFileSync('.clasp.json','utf8')).scriptId!==scriptId)throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const api=google.script({version:'v1',auth:credentials});
+            const remote=await clasp.files.fetchRemote();
+            const mod=remote.find(f=>f.remotePath==='PrincipalRicargraf'&&f.type==='SERVER_JS');
+            const sel=remote.find(f=>f.remotePath==='PrincipalSPGSelecao');
+            if(!mod||!sel)throw Error('MODULO');
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const hashes=a=>Object.fromEntries(a.map(f=>[f.type+':'+f.remotePath,hash(f.source)]));
+            const before=hashes(remote);
+            stage='patch';
+            let src=mod.source;
+            const replace=(a,b)=>{if(src.split(a).length!==2)throw Error('ANCORA');src=src.replace(a,b);};
+            replace('var itemTotal = 0, origemPares = new Map();','var itemTotal = 0, origemPares = new Map(), graficasEspec = new Map();');
+            replace('marcas.set(sku,marca); vistos.add(sku);', "var grafEspec=_principalSpgNorm_(_principalSpgVal_(r,tc,'GRAFICA')); if(!grafEspec||grafEspec==='-')throw Error('Gráfica de tiragem ausente: '+sku); if(graficasEspec.has(sku)&&graficasEspec.get(sku)!==grafEspec)throw Error('Gráfica ambígua na seleção: '+sku); graficasEspec.set(sku,grafEspec); marcas.set(sku,marca); vistos.add(sku);");
+            replace("var eh=_principalSpgCab_(espec,[PRINCIPAL_SKU,'2. INF_Marca']), especificacoes=new Map();","var eh=_principalSpgCab_(espec,[PRINCIPAL_SKU,'2. INF_Marca']), especificacoes=new Map(), candidatasEspec=new Map();");
+            replace("if(especificacoes.has(sku))throw Error('Especificação duplicada: '+sku);\n    especificacoes.set(sku,r);","if(!candidatasEspec.has(sku))candidatasEspec.set(sku,[]);\n    candidatasEspec.get(sku).push(r);");
+            replace("vistos.forEach(function(s){if(!especificacoes.has(s))throw Error('Especificação ausente: '+s);});","vistos.forEach(function(s){especificacoes.set(s,_principalEscolherEspecificacaoV2_(candidatasEspec.get(s)||[],eh,s,graficasEspec.get(s),tecnologias.get(s)));});");
+            src+= "\n"+function _principalEscolherEspecificacaoV2_(rows,h,sku,grafica,tecnologia){
+              var norm=_principalSpgNorm_, val=function(r,k){return norm(_principalSpgVal_(r,h,k));};
+              var scope=rows.filter(function(r){var e=val(r,'2. INF_Envio');return !e||e==='-'||e==='V2';});
+              var exact=scope.filter(function(r){return val(r,'GRAFICA')===grafica;});
+              var candidates=exact.length?exact:scope.filter(function(r){
+                var g=val(r,'GRAFICA'),t=val(r,'Tecnologia');
+                return (!g||g==='-')&&(!tecnologia||!t||t==='-'||t===tecnologia);
+              });
+              if(tecnologia)candidates=candidates.filter(function(r){var t=val(r,'Tecnologia');return !t||t==='-'||t===tecnologia;});
+              var explicit=candidates.filter(function(r){return val(r,'2. INF_Envio')==='V2';});
+              if(explicit.length)candidates=explicit;
+              if(!candidates.length)throw Error('Especificação V2 ausente ou incompatível: '+sku+' / '+grafica);
+              var sig=function(r){return JSON.stringify(r.map(function(x){return x===null||x===undefined?'':x;}));};
+              var first=candidates[0], key=sig(first);
+              if(candidates.some(function(r){return sig(r)!==key;}))throw Error('Especificações V2 divergentes: '+sku+' / '+grafica);
+              return first;
+            }.toString()+"\n";
+            new vm.Script(src);
+            stage='teste';
+            const ctx={};vm.createContext(ctx);vm.runInContext(sel.source,ctx);vm.runInContext(src,ctx);
+            vm.runInContext("(function(){"+
+              "var h=_principalSpgCab_([[PRINCIPAL_SKU,'2. INF_Marca','2. INF_Envio','GRAFICA','Tecnologia','3. DIM_E (mm)']],[]);"+
+              "var a=['SAS27LPASD14202BRBAH00','SAS','V2','-','DIGITAL',7],b=['SAS27LPASD14202BRBAH00','SAS','V2','BERCROM','PLANA',7];"+
+              "var choose=function(rows,g,t){return _principalEscolherEspecificacaoV2_(rows,h,a[0],g,t);};"+
+              "if(choose([a,b],'BERCROM','PLANA')!==b||choose([b,a],'BERCROM','PLANA')!==b)throw Error('TESTE_GRAFICA');"+
+              "if(choose([a,b,b.slice()],'BERCROM','PLANA')!==b)throw Error('TESTE_IDENTICAS');"+
+              "var c=b.slice();c[5]=8;var blocked=false;try{choose([b,c],'BERCROM','PLANA');}catch(e){blocked=true;}if(!blocked)throw Error('TESTE_CONFLITO');"+
+              "var d=b.slice();d[2]='V1';d[5]=9;if(choose([d,b],'BERCROM','PLANA')!==b)throw Error('TESTE_CICLO');"+
+              "blocked=false;try{choose([a,b],'OUTRA','PLANA');}catch(e){blocked=true;}if(!blocked)throw Error('TESTE_OUTRA_GRAFICA');"+
+              "var cH=['versaoId','versaoNumero','edicaoRef','tipo','classificacao','marca','envio','kitCode','kitEnvio','sku','cdDestino','quantidade','grafica1','kitSerie','kitDescricao','skuDescricao','tecnologia','kitBoxCode','kitsPorCaixa','kitInstrucaoManuseio'];"+
+              "var con=['1','2','V2-27-TEST-PRINCIPAL','OFICIAL','PRINCIPAL','SAS','V2','KIT1','V2',a[0],'CD1',10,'BERCROM','8 ANO','KIT DESC','SKU DESC','PLANA','BOX',2,'INSTRUCAO'];"+
+              "var tH=['MARCA','GRAFICA',PRINCIPAL_KIT,PRINCIPAL_SKU,'15. DES_CD envio','16. TIR_Item','Tecnologia','1. ID_Descrição Kit','1. ID_Código somente KIT','2. INF_Usuário'];"+
+              "var t=['SAS','BERCROM','KIT1',a[0],'CD1',10,'PLANA','KIT DESC','KIT1','ALUNO'];"+
+              "var eH=[PRINCIPAL_SKU,'2. INF_Marca','2. INF_Envio','GRAFICA','Tecnologia','3. DIM_E (mm)'];"+
+              "var aH=[PRINCIPAL_KIT,PRINCIPAL_SKU,'2. INF_Marca','2. INF_Envio','1. ID_Descrição','13.MAN_Código caixa','13. MAN_Quantidade de kits por caixa parda','3. DIM_E (mm)'];"+
+              "var out=_principalDadosV2_([cH,con],[tH,t],[eH,a,b],[aH],{skus:[a[0]],marcas:['SAS'],series:['8 ANO']});"+
+              "if(out.total!==10||out.arvore.linhas.length!==2||out.arvore.linhas[1][1]!==a[0])throw Error('TESTE_INTEGRACAO');"+
+              "})();",ctx);
+            console.log('Testes aprovados: grafica selecionada, duplicatas identicas, conflito tecnico, isolamento V2, grafica alheia e integracao De-Para.');
+            stage='publicacao';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),before))throw Error('HEAD_MUDOU');
+            mod.source=src;
+            const wanted=hashes(remote);
+            await api.projects.updateContent({scriptId,requestBody:{files:remote.map(f=>({name:f.remotePath,type:f.type,source:f.source}))}});
+            stage='releitura';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),wanted))throw Error('DIVERGENCIA');
+            console.log('PUBLICADO DEV: '+remote.length+' arquivos conferidos; somente PrincipalRicargraf alterado; producao preservada.');
+          }catch(e){console.error('Falha '+stage+' '+(/^[A-Z_]+$/.test(e.message||'')?e.message:'ERRO')+' HTTP '+(e.response?.status||'n/a'));process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

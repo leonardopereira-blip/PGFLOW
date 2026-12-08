@@ -1,0 +1,75 @@
+name: Preparar moldes V2 Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/preparar-moldes-v2-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  preparar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ler fontes Dev e validar modelos corrigidos
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import {createHash} from 'node:crypto';
+          import {createRequire} from 'node:module';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          import {execFileSync} from 'node:child_process';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          const expected={RICARGRAF:'408e1eedd388cf65744f73a72666c7934b30f276ff9408d5b37e9213c2f190a4',PIFFERPRINT:'0d688df929407baa7d2d67ee7f15a6ba9823b9bc9a37932bd0e29e9f3776db22',MAXIGRAFICA:'750a07cbb948b6b0ea721f6132562506af2c9dce340b919676230659c47314e3',BERCROM:'b23c9b87e9026aabf613bae04894b2f6cc283fc59808100c1d1af09bf97ec935',META:'7012b385a828ad141a07f3d18f667a5dc884d4193520e73bd22125f63a58f632'};
+          let stage='auth';
+          try{
+            const config=JSON.parse(fs.readFileSync('.clasp.json','utf8'));
+            if(config.scriptId!=='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu')throw Error();
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            stage='ler HEAD';
+            const remote=await clasp.files.fetchRemote();
+            for(const f of remote){
+              if(f.type==='SERVER_JS'||f.type==='HTML'){
+                const matches=[...f.source.matchAll(/(?:function\s+)([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]).filter(n=>/principal.*v2|v2.*principal|ricargraf|molde.*principal|grafica.*v2/i.test(n));
+                if(matches.length)console.log(f.remotePath+': '+matches.join(', '));
+              }
+            }
+            stage='Drive';
+            const drive=google.drive({version:'v3',auth:credentials});
+            for(const [name,sha] of Object.entries(expected)){
+              const title='PGFLOW DEV - '+name+' V2 - 20261208';
+              const q="trashed = false and name = '"+title+"'";
+              const list=await drive.files.list({q,fields:'files(id,name,size,sha256Checksum)',pageSize:20});
+              if(list.data.files.length!==1)throw Error('MODELO_NAO_UNICO');
+              const file=list.data.files[0];
+              const resp=await drive.files.get({fileId:file.id,alt:'media'},{responseType:'arraybuffer'});
+              const buf=Buffer.from(resp.data);
+              if(createHash('sha256').update(buf).digest('hex')!==sha)throw Error('HASH_MODELO');
+              const tmp=path.join(os.tmpdir(),name+'.xlsx');fs.writeFileSync(tmp,buf);
+              stage='mapear '+name;
+              const modelName=name[0]+name.slice(1).toLowerCase()+'PrincipalV2Calc';
+              execFileSync('node',['--max-old-space-size=6000','tools/mapear-molde.cjs',tmp,modelName],{stdio:'pipe',timeout:90000,maxBuffer:1000000});
+              fs.rmSync(tmp,{force:true});
+              console.log('Modelo corrigido conferido e mapeado: '+name+'; bytes JS '+fs.statSync('Molde'+modelName+'.js').size);
+              stage='Drive';
+            }
+          }catch(e){console.error('Falha em '+stage+'; HTTP '+(e.response?.status||'n/a')+'; '+(['MODELO_NAO_UNICO','HASH_MODELO'].includes(e.message)?e.message:'ERRO'));process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

@@ -73,6 +73,7 @@ jobs:
             stage='teste';
             const ctx={};vm.createContext(ctx);
             vm.runInContext(server.source,ctx);
+            vm.runInContext(remote.find(f=>f.remotePath==='MacroProtecao').source,ctx);
             vm.runInContext(protection.source,ctx);
             const old='<worksheet><sheetData></sheetData><sheetProtection algorithmName="SHA-512" hashValue="old" saltValue="salt" spinCount="100000" sheet="1" autoFilter="0"/></worksheet>';
             const hashExcel=ctx._reSpSenhaHash_('PGFLOW2026');

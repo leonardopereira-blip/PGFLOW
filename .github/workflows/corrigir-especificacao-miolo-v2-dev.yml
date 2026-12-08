@@ -66,7 +66,7 @@ jobs:
             principal.source=replaceOnce(principal.source,"total:itemTotal};","total:itemTotal,miolosPadrao:miolosPadrao};");
             principal.source=replaceOnce(principal.source,"var nc=_reSpConstrucaoNC_(bases[0],bases[1],tNC,[]);",
               "var nc=_reSpConstrucaoNC_(bases[0],bases[1],tNC,[]);\n  _principalMioloPadraoV2_(nc.especificacoes,dados.miolosPadrao);");
-            principal.source+="\nfunction _principalMioloPadraoV2_(linhas,refs){\n  linhas.forEach(function(r){\n    var sku=_principalSpgNorm_(r[0]);\n    if(_reSpQuant_(r[42-3])>0&&sku){var fonte=refs&&refs.get(sku);var existente=String(r[45-3]||'').trim();r[45-3]=fonte||((existente&&existente!=='0'&&existente!=='-')?existente:r[0]);}\n  });\n}\n";
+            principal.source+="\nfunction _principalMioloPadraoV2_(linhas,refs){\n  linhas.forEach(function(r){\n    var sku=_principalSpgNorm_(r[0]);\n    if(Number(_reSpNumeroFonte_(r[42-3]))>0&&sku){var fonte=refs&&refs.get(sku);var existente=String(r[45-3]||'').trim();r[45-3]=fonte||((existente&&existente!=='0'&&existente!=='-')?existente:r[0]);}\n  });\n}\n";
             [server,principal].forEach(f=>new vm.Script(f.source));
             stage='teste';
             const ctx={};vm.createContext(ctx);

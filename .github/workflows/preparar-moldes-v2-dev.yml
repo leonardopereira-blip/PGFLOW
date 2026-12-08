@@ -51,25 +51,22 @@ jobs:
                 if(matches.length)console.log(f.remotePath+': '+matches.join(', '));
               }
             }
-            stage='Drive API';
-            const ids=['1Ufu_-P1jDEYkNu3f339iKBWLbhLpdxf0','1YCqxh9OHdEVpP7krE7WkaZ8zVom-VvUx','1P_PRxTuSjfC49U44Xq-gyNkOOHU_IAlN','1Y-HtEB5DArcXCz4LSHt3QfP1qc3ClNYw','1VaTHE-y21sOnYV6LmiGkrGasVEnNeclk'];
-            for(const version of ['v3','v2']){
-              try{
-                const drive=google.drive({version,auth:credentials});
-                const r=await drive.files.get({fileId:ids[0],alt:'media',supportsAllDrives:true},{responseType:'arraybuffer'});
-                console.log('DRIVE '+version+' OK '+Buffer.from(r.data).length);
-              }catch(err){console.log('DRIVE '+version+' '+err.response?.status+' '+(err.response?.data?.error?.errors?.[0]?.reason||err.response?.data?.error?.status||'UNKNOWN'));}
+            stage='criar insumos privados';
+            const drive=google.drive({version:'v3',auth:credentials});
+            for(const name of ['RICARGRAF','PIFFERPRINT','MAXIGRAFICA','BERCROM','META']){
+              const r=await drive.files.create({requestBody:{name:'PGFLOW-DEV-STAGING-'+name+'.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},media:{mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',body:'STAGING'},fields:'id,name'});
+              console.log('STAGING '+name+' '+r.data.id);
             }
             const p=remote.find(f=>f.remotePath==='PrincipalRicargraf');
             const lines=p.source.split('\n');
             for(let i=0;i<lines.length;i++){
+              if(!(i<39||(i>=104&&i<238)))continue;
               const l=lines[i];
-              if(i>=40&&i<96)continue;
               if(/token|secret|password|api.?key|bearer|https?:|[A-Za-z0-9_-]{35,}/i.test(l))continue;
-              if(/RICARGRAF|Ricargraf|_molde|function |pedido\.graficas|molde|calc\.mapa|sheet\d|arq/i.test(l))console.log('L'+(i+1)+': '+l.slice(0,700));
+              console.log('L'+(i+1)+': '+l.slice(0,900));
             }
             const index=remote.find(f=>f.remotePath==='Index');
-            index.source.split('\n').forEach((l,i)=>{if(/ricargraf|obterApoioPrincipalV2|gerarPrincipalRicargrafV2/i.test(l)&&! /token|secret|password|https?:|[A-Za-z0-9_-]{35,}/i.test(l))console.log('UI'+(i+1)+': '+l.slice(0,800));});
+            index.source.split('\n').forEach((l,i)=>{if(/ricargraf|envioPrincipal|step|etapa|gerando|progresso|progress|gerarPrincipalRicargrafV2/i.test(l)&&! /token|secret|password|https?:|[A-Za-z0-9_-]{35,}/i.test(l))console.log('UI'+(i+1)+': '+l.slice(0,1000));});
           }catch(e){console.error('Falha em '+stage+'; HTTP '+(e.response?.status||'n/a')+'; '+(['MODELO_NAO_UNICO','HASH_MODELO'].includes(e.message)?e.message:'ERRO'));process.exitCode=1;}
           finally{fs.rmSync(authPath,{force:true});}
           NODE

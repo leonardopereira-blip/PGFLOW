@@ -51,27 +51,15 @@ jobs:
                 if(matches.length)console.log(f.remotePath+': '+matches.join(', '));
               }
             }
-            stage='Drive';
-            const info=await credentials.getAccessToken();
-            if(info.token){
-              try { const ti=await credentials.getTokenInfo(info.token); console.log('Permissao de leitura Drive: '+ti.scopes.some(x=>x==='https://www.googleapis.com/auth/drive'||x==='https://www.googleapis.com/auth/drive.readonly'||x==='https://www.googleapis.com/auth/drive.file')); } catch {}
-            }
-            const drive=google.drive({version:'v3',auth:credentials});
-            for(const [name,sha] of Object.entries(expected)){
-              const title='PGFLOW DEV - '+name+' V2 - 20261208';
-              const list=await drive.files.list({q:"trashed = false and name = '"+title+"'",fields:'files(id,name,size,sha256Checksum)',pageSize:20});
-              if(list.data.files.length!==1)throw Error('MODELO_NAO_UNICO');
-              const file=list.data.files[0];
-              const resp=await drive.files.get({fileId:file.id,alt:'media'},{responseType:'arraybuffer'});
-              const buf=Buffer.from(resp.data);
-              if(createHash('sha256').update(buf).digest('hex')!==sha)throw Error('HASH_MODELO');
-              const tmp=path.join(os.tmpdir(),name+'.xlsx');fs.writeFileSync(tmp,buf);
-              stage='mapear '+name;
-              const modelName=name[0]+name.slice(1).toLowerCase()+'PrincipalV2Calc';
-              execFileSync('node',['--max-old-space-size=6000','tools/mapear-molde.cjs',tmp,modelName],{stdio:'pipe',timeout:90000,maxBuffer:1000000});
-              fs.rmSync(tmp,{force:true});
-              console.log('Modelo corrigido conferido e mapeado: '+name+'; bytes JS '+fs.statSync('Molde'+modelName+'.js').size);
-              stage='Drive';
+            stage='diagnostico arvore';
+            const p=remote.find(f=>f.remotePath==='PrincipalRicargraf');
+            if(!p)throw Error('MODULO');
+            const lines=p.source.split('\n');
+            const hits=lines.map((l,i)=>({l,i})).filter(x=>/sem árvore|sem arvore|sem [áa]rvore|_principalDadosV2_|_principalPrepararV2_|arvore/i.test(x.l));
+            for(const {i} of hits.slice(0,65)){
+              const l=lines[i];
+              if(/token|secret|password|api.?key|bearer|https?:|[A-Za-z0-9_-]{35,}/i.test(l))continue;
+              console.log('L'+(i+1)+': '+l.slice(0,650));
             }
           }catch(e){console.error('Falha em '+stage+'; HTTP '+(e.response?.status||'n/a')+'; '+(['MODELO_NAO_UNICO','HASH_MODELO'].includes(e.message)?e.message:'ERRO'));process.exitCode=1;}
           finally{fs.rmSync(authPath,{force:true});}

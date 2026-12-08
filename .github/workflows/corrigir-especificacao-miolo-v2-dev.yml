@@ -1,0 +1,102 @@
+name: Corrigir especificacao e miolo padrao V2 Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/corrigir-especificacao-miolo-v2-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Corrigir conversoes e referencia de miolo
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import vm from 'node:vm';
+          import {createHash} from 'node:crypto';
+          import {isDeepStrictEqual} from 'node:util';
+          import {createRequire} from 'node:module';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          let stage='auth';
+          try{
+            const scriptId='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu';
+            if(JSON.parse(fs.readFileSync('.clasp.json','utf8')).scriptId!==scriptId)throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const script=google.script({version:'v1',auth:credentials});
+            const remote=await clasp.files.fetchRemote();
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const hashes=a=>Object.fromEntries(a.map(f=>[f.type+':'+f.remotePath,hash(f.source)]));
+            const before=hashes(remote);
+            const server=remote.find(f=>f.remotePath==='ValidaReentradasSPG');
+            const principal=remote.find(f=>f.remotePath==='PrincipalRicargraf');
+            if(!server||!principal)throw Error('MODULO');
+            stage='patch';
+            function replaceOnce(src,a,b){if(src.split(a).length!==2)throw Error('ANCORA');return src.replace(a,b);}
+            server.source=replaceOnce(server.source,
+              "var enc=function(s){s=String(s||'').toUpperCase();return s==='CANOA'?'GRAMPO CANOA':s==='LOMBADA_QUADRADA_PUR'?'PUR':s;};",
+              "var enc=function(s){s=String(s||'').trim().toUpperCase();return s==='CANOA'?'GRAMPO CANOA':s==='LOMBADA_QUADRADA_PUR'?'PUR':s==='ESPIRAL_PLASTICO'?'ESPIRAL':s==='FURACAO'?'FURAÇÃO':s;};");
+            server.source=replaceOnce(server.source,
+              "['B','C','D','F','H','I','M','J','L','K','O','P','X','T','W','Y','Z','AA'].forEach(function(c,j){v(j+3,g(c));});",
+              "['B','C','D','F','H','I','M','J','L','K','O','P','X','T','W','Y','Z','AA'].forEach(function(c,j){v(j+3,g(c));});\n    if(_reSpNormal_(r[13-3])==='ITEMCOMPLEMENTAR')v(13,'LIVRO');");
+            // O mapa usa as linhas ja selecionadas do Consolidado, nao outra grafica ou envio.
+            principal.source=replaceOnce(principal.source,"var itemTotal = 0, origemPares = new Map();","var itemTotal = 0, origemPares = new Map(), miolosPadrao = new Map();");
+            principal.source=replaceOnce(principal.source,"var rowCon=dentro[v.consolidado.linha-1];",
+              "var rowCon=dentro[v.consolidado.linha-1];\n    var fonteMiolo=String(_principalSpgVal_(rowCon,h,'mioloFonteSku')||'').trim();\n    if(fonteMiolo){if(miolosPadrao.has(sku)&&miolosPadrao.get(sku)!==fonteMiolo)throw Error('Referência de miolo divergente no SPG: '+sku);miolosPadrao.set(sku,fonteMiolo);}");
+            principal.source=replaceOnce(principal.source,"total:itemTotal};","total:itemTotal,miolosPadrao:miolosPadrao};");
+            principal.source=replaceOnce(principal.source,"var nc=_reSpConstrucaoNC_(bases[0],bases[1],tNC,[]);",
+              "var nc=_reSpConstrucaoNC_(bases[0],bases[1],tNC,[]);\n  _principalMioloPadraoV2_(nc.especificacoes,dados.miolosPadrao);");
+            principal.source+="\nfunction _principalMioloPadraoV2_(linhas,refs){\n  linhas.forEach(function(r){\n    var sku=_principalSpgNorm_(r[0]);\n    if(_reSpQuant_(r[42-3])>0&&sku){var fonte=refs&&refs.get(sku);var existente=String(r[45-3]||'').trim();r[45-3]=fonte||((existente&&existente!=='0'&&existente!=='-')?existente:r[0]);}\n  });\n}\n";
+            [server,principal].forEach(f=>new vm.Script(f.source));
+            stage='teste';
+            const ctx={};vm.createContext(ctx);
+            vm.runInContext(server.source,ctx);
+            vm.runInContext(remote.find(f=>f.remotePath==='PrincipalSPGSelecao').source,ctx);
+            vm.runInContext(principal.source,ctx);
+            vm.runInContext(`
+              (function(){
+                var cols=['1. ID_Código SKU'],r=new Array(82).fill(''),r2=new Array(82).fill('');
+                for(var j=1;j<82;j++)cols.push('COL'+j);
+                cols[1]='1. ID_Código SKU';cols[0]='STATUS';
+                r[1]='SKU1';r2[1]='SKU2';r[14]='ITEM_COMPLEMENTAR';r2[14]='CAPA';r[64]='ESPIRAL_PLASTICO';r2[64]='FURACAO';
+                r[37]=64;
+                var out=_reSpConstrucaoNC_({headers:cols,linhas:[r,r2]},{headers:[],linhas:[]},{headers:[],linhas:[]},[]);
+                if(out.especificacoes[0][10]!=='LIVRO'||out.especificacoes[1][10]!=='CAPA'||out.especificacoes[0][68]!=='ESPIRAL'||out.especificacoes[1][68]!=='FURAÇÃO')throw Error('TESTE_CONVERSAO');
+                var a=new Array(79).fill(''),b=new Array(79).fill(''),c=new Array(79).fill(''),d=new Array(79).fill('');
+                a[0]='SKU1';b[0]='SKU2';c[0]='CAPA';d[0]='SKU4';a[39]=64;b[39]=32;d[39]=12;d[42]='REF-ESPEC';
+                _principalMioloPadraoV2_([a,b,c,d],new Map([['SKU1','PADRAO1']]));
+                if(a[42]!=='PADRAO1'||b[42]!=='SKU2'||c[42]!==''||d[42]!=='REF-ESPEC')throw Error('TESTE_MIOLO');
+              })();
+            `,ctx);
+            const now=hashes(remote);
+            for(const [k,v] of Object.entries(before))if(!['SERVER_JS:ValidaReentradasSPG','SERVER_JS:PrincipalRicargraf'].includes(k)&&now[k]!==v)throw Error('PRESERVACAO');
+            console.log('Testes aprovados: M, BS, referencia oficial de miolo, SKU proprio quando padrao e capa sem miolo.');
+            stage='publicacao';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),before))throw Error('HEAD_MUDOU');
+            await script.projects.updateContent({scriptId,requestBody:{files:remote.map(f=>({name:f.remotePath,type:f.type,source:f.source}))}});
+            stage='releitura';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),now))throw Error('DIVERGENCIA');
+            console.log('PUBLICADO DEV: conversoes Especificacoes e miolo padrao Principal V2; '+remote.length+' arquivos conferidos; V1 e producao preservadas.');
+          }catch(e){console.error('Falha '+stage+' '+(/^[A-Z_]+$/.test(e.message||'')?e.message:'ERRO')+' HTTP '+(e.response?.status||'n/a'));process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

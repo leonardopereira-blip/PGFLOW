@@ -1,0 +1,93 @@
+name: Corrigir retorno Reentradas Dev
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/corrigir-retorno-reentradas-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Persistir resultado e recuperar resposta sem gerar novamente
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import vm from 'node:vm';
+          import {createHash} from 'node:crypto';
+          import {isDeepStrictEqual} from 'node:util';
+          import {createRequire} from 'node:module';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          const serverAdd="\n// Retorno recuperavel: um identificador exclusivo por operacao de Reentradas.\n// O resultado e registrado antes de responder ao navegador; consultar nao gera arquivos.\nfunction _reSpRetornoChave_(id){\n  if(!/^\\d{13}-[a-f0-9]{32}$/.test(String(id||'')))throw Error('Identificador de geracao invalido.');\n  return 'rxretorno.'+id+'.';\n}\nfunction _reSpRetornoGravar_(p,k,obj){\n  var data=Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(obj),'application/json')).getBytes());\n  var partes=data.match(/.{1,7000}/g)||[], vals={};\n  partes.forEach(function(s,i){vals[k+i]=s;});\n  vals[k+'n']=String(partes.length);\n  p.setProperties(vals);\n}\nfunction _reSpRetornoLer_(p,k){\n  var n=Number(p.getProperty(k+'n')||0);\n  if(!n||n>80)return null;\n  var a=[];for(var i=0;i<n;i++){var s=p.getProperty(k+i);if(s===null)return null;a.push(s);}\n  return JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(a.join('')))).getDataAsString('UTF-8'));\n}\nfunction consultarGeracaoReentradasSPG(id){\n  var k=_reSpRetornoChave_(id),p=PropertiesService.getUserProperties(),raw=p.getProperty(k+'estado');\n  if(!raw)return {estado:'aguardando'};\n  var st=JSON.parse(raw);\n  if(st.estado==='concluido'){\n    var r=_reSpRetornoLer_(p,k+'resultado.');\n    if(r)return {estado:'concluido',resultado:r};\n  }\n  return {estado:'processando',concluidos:st.concluidos||0,total:st.total||0};\n}\nfunction gerarReentradasSPGRecuperavel(id,grafica,chamados,opcaoVersao,versoesManuais,respostas,fornecimento,origensLegado,especificacoesGerais){\n  var k=_reSpRetornoChave_(id),p=PropertiesService.getUserProperties(),lock=LockService.getUserLock();\n  lock.waitLock(10000);\n  try{\n    if(p.getProperty(k+'estado'))return consultarGeracaoReentradasSPG(id);\n    var limite=Date.now()-24*60*60*1000;\n    p.getKeys().forEach(function(x){var m=/^rxretorno\\.(\\d{13})-/.exec(x);if(m&&Number(m[1])<limite)p.deleteProperty(x);});\n    p.setProperty(k+'estado',JSON.stringify({estado:'processando',total:(chamados||[]).length,concluidos:0}));\n  }finally{lock.releaseLock();}\n  var result;\n  try{\n    result=gerarValidacaoReentradasSPG(grafica,chamados,opcaoVersao,versoesManuais,respostas,fornecimento,origensLegado,especificacoesGerais);\n  }catch(e){result={sucesso:false,erro:String(e.message||e)};}\n  // A interface usa apenas dados serializaveis; resultado e persistido antes do retorno RPC.\n  // Remover copia duplicada de arquivos no armazenamento, reconstituindo na leitura.\n  var compact=Object.assign({},result);\n  if(Array.isArray(compact.resumo)&&Array.isArray(compact.arquivos))delete compact.arquivos;\n  try{\n    _reSpRetornoGravar_(p,k+'resultado.',compact);\n    p.setProperty(k+'estado',JSON.stringify({estado:'concluido',total:(chamados||[]).length,concluidos:(chamados||[]).length}));\n  }catch(e){\n    // Manter os links essenciais mesmo se os avisos extensos excederem a cota.\n    var itens=(result.resumo||result.arquivos||[]).map(function(x){\n      var out={};['chamado','grafica','origem','skus','tiragem','marcas','series','depara','deparaId','calculadora','calculadoraId','arquivo','somenteEspecificacao'].forEach(function(n){if(x[n]!==undefined)out[n]=x[n];});return out;\n    });\n    try{\n      _reSpRetornoGravar_(p,k+'resultado.',{sucesso:!!result.sucesso,erro:result.erro,resumo:itens,avisos:['Resultado recuperado com os links dos arquivos; avisos detalhados indisponiveis.']});\n      p.setProperty(k+'estado',JSON.stringify({estado:'concluido'}));\n    }catch(ignored){}\n  }\n  return {estado:'concluido',resultado:result};\n}\n";
+          const clientAdd="\n    var idGeracao=Date.now()+'-'+Array.from(crypto.getRandomValues(new Uint8Array(16))).map(function(x){return ('0'+x.toString(16)).slice(-2);}).join('');\n    var geracaoEncerrada=false, consultaAtiva=false, timerConsulta=null, prazoConsulta=Date.now()+8*60*1000;\n    function encerrarConsulta(){geracaoEncerrada=true;if(timerConsulta!==null)clearTimeout(timerConsulta);}\n    function agendarConsulta(ms){\n      if(geracaoEncerrada||timerConsulta!==null)return;\n      timerConsulta=setTimeout(function(){timerConsulta=null;consultarRetorno();},ms);\n    }\n    function consultarRetorno(){\n      if(geracaoEncerrada||consultaAtiva)return;\n      if(Date.now()>prazoConsulta){\n        encerrarConsulta();\n        mostrarErroCustos('O servidor não confirmou o retorno da geração. Consulte os arquivos em Validar custos antes de gerar novamente.');\n        return;\n      }\n      consultaAtiva=true;\n      google.script.run.withSuccessHandler(function(status){\n        consultaAtiva=false;\n        if(geracaoEncerrada)return;\n        if(status&&status.estado==='concluido'&&status.resultado){receberRetorno(status);return;}\n        agendarConsulta(5000);\n      }).withFailureHandler(function(){\n        consultaAtiva=false;if(!geracaoEncerrada)agendarConsulta(7000);\n      }).consultarGeracaoReentradasSPG(idGeracao);\n    }\n    function receberRetorno(status){\n      if(geracaoEncerrada)return;\n      if(!status||status.estado!=='concluido'||!status.resultado){agendarConsulta(1000);return;}\n      var res=status.resultado;\n      if(!Array.isArray(res.arquivos)&&Array.isArray(res.resumo))res.arquivos=res.resumo;\n      encerrarConsulta();\n";
+          let stage='auth';
+          try{
+            const scriptId='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu';
+            if(JSON.parse(fs.readFileSync('.clasp.json','utf8')).scriptId!==scriptId)throw Error('DESTINO');
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            const script=google.script({version:'v1',auth:credentials});
+            const remote=await clasp.files.fetchRemote();
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const hashes=a=>Object.fromEntries(a.map(f=>[f.type+':'+f.remotePath,hash(f.source)]));
+            const before=hashes(remote);
+            const server=remote.find(f=>f.remotePath==='ValidaReentradasSPG');
+            const ui=remote.find(f=>f.remotePath==='ValidaInterface');
+            if(!server||!ui)throw Error('MODULO');
+            stage='patch';
+            if(server.source.includes('function gerarReentradasSPGRecuperavel('))throw Error('JA_APLICADO');
+            server.source+=serverAdd;
+            new vm.Script(server.source);
+            let html=ui.source;
+            const replace=(a,b)=>{if(html.split(a).length!==2)throw Error('ANCORA');html=html.replace(a,b);};
+            replace('  function executarFase2(){\n    iniciarTracker();','  function executarFase2(){\n    if(_timers.interval)return;\n    iniciarTracker();');
+            replace('    rxUltimo=null;\n    google.script.run.withSuccessHandler(function(res) {','    rxUltimo=null;'+clientAdd);
+            replace("    }).withFailureHandler(function(err) {\n      mostrarErroCustos(err && (err.message || err) || 'Falha na geração dos arquivos.');\n    }).gerarValidacaoReentradasSPG(idPastaOuNome, cacheChamadosValidos, 'spg', '', respostas, fornecimentoUI, origensLegadoReentradas.slice(), copiarEspecificacoesGeraisReentradas());",
+              "    }\n    google.script.run.withSuccessHandler(receberRetorno).withFailureHandler(function(err){\n      if(geracaoEncerrada)return;\n      if(falhaTransporteReentradas(err)){document.querySelector('#step1 .lbl').textContent='Confirmando os arquivos gerados no Drive...';agendarConsulta(1000);return;}\n      encerrarConsulta();mostrarErroCustos(err&&(err.message||err)||'Falha na geração dos arquivos.');\n    }).gerarReentradasSPGRecuperavel(idGeracao,idPastaOuNome,cacheChamadosValidos,'spg','',respostas,fornecimentoUI,origensLegadoReentradas.slice(),copiarEspecificacoesGeraisReentradas());\n    agendarConsulta(15000);");
+            for(const m of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)){if(!m[1].includes('<?'))new vm.Script(m[1]);}
+            ui.source=html;
+            stage='teste';
+            const z=require('node:zlib'),p=new Map();let calls=0;
+            const prop={getProperty:k=>p.has(k)?p.get(k):null,setProperty:(k,v)=>p.set(k,v),setProperties:o=>Object.entries(o).forEach(([k,v])=>p.set(k,v)),getKeys:()=>[...p.keys()],deleteProperty:k=>p.delete(k)};
+            const blob=b=>({getBytes:()=>Buffer.from(b),getDataAsString:()=>Buffer.from(b).toString('utf8')});
+            const ctx={PropertiesService:{getUserProperties:()=>prop},LockService:{getUserLock:()=>({waitLock(){},releaseLock(){}})},Utilities:{newBlob:blob,gzip:b=>blob(z.gzipSync(b.getBytes())),ungzip:b=>blob(z.gunzipSync(b.getBytes())),base64Encode:b=>Buffer.from(b).toString('base64'),base64Decode:b=>Buffer.from(b,'base64')},gerarValidacaoReentradasSPG:()=>{calls++;const r={calculadoraId:'calc',deparaId:'depara',calculadora:'https://drive.google.com/file/d/calc/view',depara:'https://drive.google.com/file/d/depara/view',chamado:'123',arquivo:'modelo.xlsx'};return {sucesso:true,resumo:[r],arquivos:[r],avisos:['aviso']};}};
+            vm.createContext(ctx);vm.runInContext(serverAdd,ctx);
+            const id=Date.now()+'-0123456789abcdef0123456789abcdef';
+            if(ctx.consultarGeracaoReentradasSPG(id).estado!=='aguardando')throw Error('TESTE_AGUARDA');
+            const first=ctx.gerarReentradasSPGRecuperavel(id,'LOGPRINT',['123']);
+            if(first.estado!=='concluido'||!first.resultado.sucesso)throw Error('TESTE_GERACAO');
+            const recovered=ctx.consultarGeracaoReentradasSPG(id);
+            if(recovered.estado!=='concluido'||recovered.resultado.resumo[0].calculadoraId!=='calc')throw Error('TESTE_RECUPERA');
+            ctx.gerarReentradasSPGRecuperavel(id,'LOGPRINT',['123']);
+            if(calls!==1)throw Error('TESTE_DUPLICA');
+            const now=hashes(remote);
+            for(const [k,v] of Object.entries(before))if(!['SERVER_JS:ValidaReentradasSPG','HTML:ValidaInterface'].includes(k)&&now[k]!==v)throw Error('PRESERVACAO');
+            console.log('Testes aprovados: resultado recuperado, mesma operacao nao gera novamente, links preservados.');
+            stage='publicacao';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),before))throw Error('HEAD_MUDOU');
+            await script.projects.updateContent({scriptId,requestBody:{files:remote.map(f=>({name:f.remotePath,type:f.type,source:f.source}))}});
+            stage='releitura';
+            if(!isDeepStrictEqual(hashes(await clasp.files.fetchRemote()),now))throw Error('DIVERGENCIA');
+            console.log('PUBLICADO DEV: recuperacao de resultados Reentradas; '+remote.length+' arquivos conferidos; Principal V1/V2 e producao preservadas.');
+          }catch(e){console.error('Falha '+stage+' '+(/^[A-Z_]+$/.test(e.message||'')?e.message:'ERRO')+' HTTP '+(e.response?.status||'n/a'));process.exitCode=1;}
+          finally{fs.rmSync(authPath,{force:true});}
+          NODE

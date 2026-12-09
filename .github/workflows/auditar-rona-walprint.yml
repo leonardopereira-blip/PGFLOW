@@ -42,7 +42,7 @@ jobs:
             console.log('HEAD '+JSON.stringify(basis));
             console.log('Tam '+dev.reduce((s,f)=>s+Buffer.byteLength(f.source),0));
             const deps=(await clasp.project.listDeployments()).results||[];
-            for(const d of deps.filter(d=>(d.entryPoints||[]).some(e=>e.entryPointType==='WEB_APP'))) {
+            for(const d of deps.filter(d=>d.deploymentId.endsWith('c-pAgtrC2A'))) {
               const v=d.deploymentConfig?.versionNumber;
               const a=Number(v)>0?files(await clasp.files.fetchRemote(v)):{};
               console.log('WEB '+JSON.stringify({version:v,description:d.deploymentConfig?.description,suffix:d.deploymentId.slice(-10),diff:Object.keys({...basis,...a}).filter(k=>basis[k]!==a[k])}));
@@ -54,7 +54,7 @@ jobs:
             const j=re.indexOf('\nfunction ',i+1);
             console.log('CALC_GERAL '+re.slice(i,j).slice(0,13000));
             const p=prin.indexOf('function _principal');
-            for(const name of ['_principalGerarZip_','_principalArquivosV2_','_principalZip_','_principalMontarArquivosV2_','_principalTrocar_']){
+            for(const name of ['_principalGerarZip_','_principalArquivosV2_','_principalZip_','_principalMontarArquivosV2_','_principalTrocar_','_principalLimitarMolde_','_principalLivros_']){
               const i=prin.indexOf('function '+name+'('),j=prin.indexOf('\nfunction ',i+1);
               if(i>=0)console.log('MONTAGEM '+prin.slice(i,j).slice(0,12000));
             }

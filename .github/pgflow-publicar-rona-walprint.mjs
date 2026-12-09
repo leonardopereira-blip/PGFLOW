@@ -11,7 +11,7 @@ import {initClaspInstance} from '../node_modules/@google/clasp/build/src/core/cl
 const require=createRequire(import.meta.url);
 const {google}=require('../node_modules/googleapis');
 const mx=require('../tools/molde-node.cjs');
-const modelos = [["RONA","19a0hG1nNDtCodqv4CwkiHjWs2GqUjqi4","dceb74ca8e41f037bb69f291322f1dfecd7828e1ea62279d1831bacee461cd17","Rona"],["WALPRINT","1KvDaKFmTxS9cc7088WaQtbQSNB_UVEBr","ebe4839faa914b58578eb03775dfd62f7b31b83939d0a5663088c224cda6f5ca","Walprint"]];
+const modelos = [["RONA","1GzUvROfWTb0l7ZUmRjx_bR6_MWzJ1CjN","dceb74ca8e41f037bb69f291322f1dfecd7828e1ea62279d1831bacee461cd17","Rona"],["WALPRINT","1v3VtiSvBlcSCzlry9FcnahFYFbKBsLDq","ebe4839faa914b58578eb03775dfd62f7b31b83939d0a5663088c224cda6f5ca","Walprint"]];
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const key=f=>f.type+':'+f.remotePath;
 const hashes=files=>Object.fromEntries(files.map(f=>[key(f),hash(f.source.replace(/\r\n/g,'\n'))]));
@@ -93,7 +93,7 @@ try {
   util.zip=(parts,name)=>util.newBlob(mx.escreverZip(parts.map(p=>({nome:p.getName(),dados:p.getBytes()}))), 'application/zip',name);
   const ctx=vm.createContext({Utilities:util,console});
   for(const n of ['MoldeXlsx','MacroProtecao','ProtecaoLogprint','ValidaReentradasSPG','ReentradasExcel',
-    'PrincipalSPGSelecao','PrincipalProtecaoV2','PrincipalRicargraf','MoldeLogprintDepara',...inclusoes.filter(f=>f.remotePath.startsWith('Molde')).map(f=>f.remotePath)]){
+    'PrincipalSPGSelecao','PrincipalProtecaoV2','PrincipalRicargraf','MoldeLogprintDepara','MoldeBercromPrincipalCalc','MoldeLogprintPrincipalCalc',...inclusoes.filter(f=>f.remotePath.startsWith('Molde')).map(f=>f.remotePath)]){
     if(!modules.has(n))throw Error('Dependência real ausente: '+n);
     vm.runInContext(modules.get(n),ctx,{filename:n+'.js'});
   }
@@ -133,6 +133,22 @@ try {
     const audit=execFileSync('python3',['tools/auditar-protecao-principal-v2.py',originais[g],out,senha],
       {encoding:'utf8',timeout:130000,maxBuffer:2000000});
     output(g+': '+audit.trim());
+    global.gc?.();
+  }
+
+  // Exercita também dois modelos já publicados para cobrir a correção compartilhada.
+  for(const g of ['BERCROM','LOGPRINT']){
+    stage='validar regressão de proteção em '+g;
+    const m=ctx._principalMoldeV2_({graficas:[g]});
+    const entrada=path.join(pasta,g+'-perfil-original.xlsx');
+    const origParts=ctx._mxGerarArquivos_(m).filter(p=>p.nome==='xl/styles.xml'||/^xl\/worksheets\/sheet\d+\.xml$/.test(p.nome));
+    fs.writeFileSync(entrada,mx.escreverZip(origParts.map(p=>({nome:p.nome,dados:mx.bytesDoArquivo(p)}))));
+    const built=chamadas(g);
+    const out=path.join(pasta,g+'-regressao.xlsx');
+    fs.writeFileSync(out,built.calc.getBytes());
+    const audit=execFileSync('python3',['tools/auditar-protecao-principal-v2.py',entrada,out,senha],
+      {encoding:'utf8',timeout:130000,maxBuffer:2000000});
+    output(g+' (regressão): '+audit.trim());
     global.gc?.();
   }
 

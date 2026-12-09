@@ -1,0 +1,62 @@
+name: Auditar PGFLOW para Rona e Walprint
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/auditar-rona-walprint.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ler arquivos e implantações sem gravar no Google
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import {createHash} from 'node:crypto';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const auth=path.join(os.homedir(),'.clasprc.json');
+          try {
+            fs.writeFileSync(auth,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            if(clasp.options.project.scriptId!=='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu')throw Error('DESTINO');
+            const dev=await clasp.files.fetchRemote();
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const files=(ds)=>Object.fromEntries(ds.map(x=>[x.type+':'+x.remotePath,hash(x.source)]));
+            const basis=files(dev);
+            console.log('HEAD '+JSON.stringify(basis));
+            console.log('Tam '+dev.reduce((s,f)=>s+Buffer.byteLength(f.source),0));
+            const deps=(await clasp.project.listDeployments()).results||[];
+            for(const d of deps.filter(d=>(d.entryPoints||[]).some(e=>e.entryPointType==='WEB_APP'))) {
+              const v=d.deploymentConfig?.versionNumber;
+              const a=Number(v)>0?files(await clasp.files.fetchRemote(v)):{};
+              console.log('WEB '+JSON.stringify({version:v,description:d.deploymentConfig?.description,suffix:d.deploymentId.slice(-10),diff:Object.keys({...basis,...a}).filter(k=>basis[k]!==a[k])}));
+            }
+            const prin=dev.find(f=>f.remotePath==='PrincipalRicargraf').source;
+            console.log('ROTEIRO '+prin.split('\n').filter(l=>/function _principal|PRINCIPAL_GRAFICAS_V2|_reSpPreservarEstilosEntrada_|_reSpPreencherCalcGeral_|_reSpProteger_/.test(l)).join('\n'));
+            const re=dev.find(f=>f.remotePath==='ValidaReentradasSPG').source;
+            const i=re.indexOf('function _reSpPreencherCalcGeral_');
+            const j=re.indexOf('\nfunction ',i+1);
+            console.log('CALC_GERAL '+re.slice(i,j).slice(0,13000));
+            const p=prin.indexOf('function _principal');
+            for(const name of ['_principalGerarZip_','_principalArquivosV2_','_principalZip_','_principalMontarArquivosV2_','_principalTrocar_']){
+              const i=prin.indexOf('function '+name+'('),j=prin.indexOf('\nfunction ',i+1);
+              if(i>=0)console.log('MONTAGEM '+prin.slice(i,j).slice(0,12000));
+            }
+          } finally {fs.rmSync(auth,{force:true});}
+          NODE

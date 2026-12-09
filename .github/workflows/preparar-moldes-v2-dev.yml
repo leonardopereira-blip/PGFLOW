@@ -1,4 +1,4 @@
-name: Preparar moldes V2 Dev
+name: Preparar staging privado para Rona e Walprint
 on:
   push:
     branches: [principal-v2-isolamento]
@@ -53,7 +53,7 @@ jobs:
             }
             stage='criar insumos privados';
             const drive=google.drive({version:'v3',auth:credentials});
-            for(const name of ['IMOS','STAR7','LOGPRINT']){
+            for(const name of ['RONA','WALPRINT']){
               const r=await drive.files.create({requestBody:{name:'PGFLOW-DEV-STAGING-'+name+'-V2.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},media:{mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',body:'STAGING'},fields:'id,name'});
               console.log('STAGING '+name+' '+r.data.id);
             }

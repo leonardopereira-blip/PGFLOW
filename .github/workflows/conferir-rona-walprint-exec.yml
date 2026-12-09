@@ -1,0 +1,25 @@
+name: Conferir decisão final do exec Rona e Walprint
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/conferir-rona-walprint-exec.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reler implantação e confirmar a versão já testada
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: node .github/pgflow-confirmar-rona-walprint.mjs

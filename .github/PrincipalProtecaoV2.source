@@ -1,0 +1,89 @@
+// Perfil de proteção do Excel original, antes de limitar as fórmulas ao lote.
+function _pv2ProtecaoMolde_(molde) {
+  var estilos = _reMpEstilos_(molde.textos['xl/styles.xml']);
+  var mask = estilos.map(function(e) { return Number(e.locked) * 2 + Number(e.hidden); });
+  var saida = {};
+  Object.keys(molde.abas).forEach(function(k) {
+    var a = molde.abas[k];
+    // Apenas abas reduzidas na geração; as outras passam intactas.
+    if (!/^xl\/worksheets\/sheet[1-7]\.xml$/.test(k) ||
+        !/<sheetProtection\b[^>]*\bsheet="(?:1|true)"/.test(a.fim)) return;
+    var cols = _reLpColunas_(a.inicio);
+    var colStyle = function(c) {
+      var col = _reLpColuna_(cols,_reSpIdx_(c)+1);
+      return col ? Number(col.estilo) : 0;
+    };
+    var prot = function(s) {
+      if (mask[s] === undefined) throw Error('Estilo de proteção não encontrado: '+s);
+      return mask[s];
+    };
+    var cellInfo = a.celulas.map(function(c) {
+      var h = /^<c\b[^>]*>/.exec(c)[0], attrs = _reMpAtributos_(_mxAbs_(h,1));
+      var col = /^([A-Z]+)\d+$/.exec(attrs.r || '');
+      if (!col) throw Error('Célula sem coluna no molde Principal V2.');
+      return {c:col[1], s:Number(attrs.s||0)};
+    });
+    var refs = a.linhas.map(function(l) {
+      var h = _reMpAtributos_(_mxAbs_(l.h,1));
+      var rowStyle = /^(?:1|true)$/.test(h.customFormat||'') ? Number(h.s||0) : null;
+      var exceptions = new Map();
+      l.c.forEach(function(i) {
+        var v = cellInfo[i], std = rowStyle===null ? colStyle(v.c) : rowStyle;
+        if (prot(v.s)!==prot(std)) exceptions.set(v.c,v.s);
+      });
+      return {style:rowStyle,cells:exceptions};
+    });
+    var rows = new Map();
+    for (var i=0;i<a.seq.length;i+=2) {
+      var rec = refs[a.seq[i+1]];
+      if (rec.style!==null || rec.cells.size) rows.set(a.seq[i],rec);
+    }
+    saida[k] = {rows:rows, cols:cols, colStyle:colStyle, prot:prot};
+  });
+  return saida;
+}
+
+function _pv2ProtecaoAplicar_(xml, perfil) {
+  if (!perfil) return xml;
+  var rr=/<row\b[^>]*?(?:\/>|>[\s\S]*?<\/row>)/g;
+  var cr=/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g;
+  var body=/<sheetData\b[^>]*>([\s\S]*?)<\/sheetData>/.exec(xml);
+  if (!body) throw Error('Aba sem sheetData para conferir proteção.');
+  var linhas=new Map();
+  body[1].replace(rr,function(raw){
+    var h=/^<row\b[^>]*>/.exec(raw)[0], r=Number(_reMpAtributos_(h).r);
+    if (!r || linhas.has(r)) throw Error('Linha inválida no Excel gerado.');
+    linhas.set(r,{head:h,raw:raw});return raw;
+  });
+  function setAttr(tag,name,val) {
+    tag=tag.replace(new RegExp('\\s'+name+'="[^"]*"','g'),'');
+    return val===null ? tag : tag.replace(/\/?>$/,function(end){return ' '+name+'="'+val+'"'+end;});
+  }
+  var runs=new Set(linhas.keys());
+  perfil.rows.forEach(function(v,r){runs.add(r);});
+  var results=Array.from(runs).sort(function(a,b){return a-b;}).map(function(r){
+    var generated=linhas.get(r), original=perfil.rows.get(r);
+    var hs=original ? original.style : null, ref=original && original.cells, cells=new Map();
+    var head=generated ? generated.head : '<row r="'+r+'">';
+    head=setAttr(setAttr(head,'s',hs),'customFormat',hs===null?null:1).replace(/\/>$/,'>');
+    var padrao=function(c){return hs===null?perfil.colStyle(c):hs;};
+    if (generated && !/\/>$/.test(generated.head)) {
+      generated.raw.slice(generated.head.length,-6).replace(cr,function(raw){
+        var tag=/^<c\b[^>]*>/.exec(raw)[0], att=_reMpAtributos_(tag);
+        var match=/^([A-Z]+)\d+$/.exec(att.r||'');
+        if (!match) throw Error('Célula sem endereço no Excel gerado.');
+        var col=match[1], wanted=ref&&ref.has(col)?ref.get(col):padrao(col);
+        var estilo=Number(att.s||0);
+        if (perfil.prot(estilo)!==perfil.prot(wanted)) raw=raw.replace(tag,setAttr(tag,'s',wanted));
+        cells.set(col,raw);return raw;
+      });
+    }
+    if (ref) ref.forEach(function(s,c){
+      if (!cells.has(c)) cells.set(c,'<c r="'+c+r+'" s="'+s+'"/>');
+    });
+    return head+Array.from(cells).sort(function(a,b){return _reSpIdx_(a[0])-_reSpIdx_(b[0]);})
+      .map(function(o){return o[1];}).join('')+'</row>';
+  });
+  return xml.slice(0,body.index)+body[0].slice(0,body[0].indexOf('>')+1)+results.join('')+
+    '</sheetData>'+xml.slice(body.index+body[0].length);
+}

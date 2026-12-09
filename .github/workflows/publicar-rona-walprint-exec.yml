@@ -1,0 +1,25 @@
+name: Publicar Rona e Walprint Principal V2 no exec
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/publicar-rona-walprint-exec.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Gerar, validar e atualizar a implantação existente
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: node --expose-gc --max-old-space-size=5500 .github/pgflow-publicar-rona-walprint.mjs

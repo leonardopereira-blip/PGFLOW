@@ -1,0 +1,54 @@
+name: Preparar São Francisco V2
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/preparar-sao-francisco-exec.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ler arquivos e implantações sem gravar no Google
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import {createHash} from 'node:crypto';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          import {initClaspInstance} from './node_modules/@google/clasp/build/src/core/clasp.js';
+          const auth=path.join(os.homedir(),'.clasprc.json');
+          try {
+            fs.writeFileSync(auth,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const clasp=await initClaspInstance({credentials});
+            if(clasp.options.project.scriptId!=='1jaTpQs2B7fqtPnjZ4oaC7RDGnq_eMm1cE2t_fFtopxJlV8Hc97VRjUgu')throw Error('DESTINO');
+            const {createRequire}=await import('node:module');
+            const require=createRequire(path.resolve('.github/pgflow-confirmar-rona-walprint.mjs'));
+            const {google}=require('../node_modules/googleapis');
+            const drive=google.drive({version:'v3',auth:credentials});
+            const d=await drive.files.create({requestBody:{name:'PGFLOW-DEV-STAGING-SAO-FRANCISCO-V2.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},media:{mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',body:'STAGING'},fields:'id,name'});
+            console.log('STAGING '+d.data.id);
+            const deps=(await clasp.project.listDeployments()).results||[];
+            const target=deps.filter(d=>d.deploymentId.endsWith('c-pAgtrC2A')&&(d.entryPoints||[]).some(e=>e.entryPointType==='WEB_APP'));
+            if(target.length!==1)throw Error('DESTINO');
+            const v=target[0].deploymentConfig.versionNumber;
+            const hash=s=>createHash('sha256').update(s.replace(/\r\n/g,'\n')).digest('hex');
+            const files=ds=>Object.fromEntries(ds.map(x=>[x.type+':'+x.remotePath,hash(x.source)]));
+            const head=await clasp.files.fetchRemote(),prod=await clasp.files.fetchRemote(v);
+            const h=files(head),p=files(prod);
+            console.log('BASE '+JSON.stringify({version:v,description:target[0].deploymentConfig.description,diff:[...new Set([...Object.keys(h),...Object.keys(p)])].filter(k=>h[k]!==p[k]),graficas:prod.find(f=>f.remotePath==='PrincipalRicargraf').source.match(/var PRINCIPAL_GRAFICAS_V2=.*?;/)?.[0],mask:prod.some(f=>f.remotePath==='PrincipalProtecaoV2')}));
+          } finally {fs.rmSync(auth,{force:true});}
+          NODE

@@ -49,7 +49,7 @@ try {
     stage='ler e mapear '+grafica;
     // Localizador de projeto para staging privado, sem alterar permissões.
     // Drive ACL stays owner-only; this locator does not authorize download.
-    const r=await drive.files.get({fileId:"1oQQHypEs4kZxGjOYwWBo4pmovTWuhKty",alt:'media',supportsAllDrives:true},{responseType:'arraybuffer'});
+    const r=await drive.files.get({fileId:"123B2PgWbH3fjHgpU4Wqw4BN4SmrTIN6o",alt:'media',supportsAllDrives:true},{responseType:'arraybuffer'});
     const bytes=Buffer.from(r.data);
     if(bytes.length!==15730418||hash(bytes)!==wanted)throw Error('Original não corresponde ao anexo recebido.');
     const file=path.join(pasta,'CALCULADORA '+grafica+' - LIVROS PRINCIPAIS COL 2027 V2.xlsx');

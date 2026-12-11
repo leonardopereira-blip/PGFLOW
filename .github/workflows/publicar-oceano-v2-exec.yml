@@ -24,3 +24,5 @@ jobs:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           PGFLOW_TARGET: exec
         run: node --expose-gc --max-old-space-size=5500 .github/pgflow-oceano-v2.mjs
+
+# Usar o staging privado criado com a conta do aplicativo.

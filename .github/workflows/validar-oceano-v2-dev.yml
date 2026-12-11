@@ -1,0 +1,26 @@
+name: Validar Oceano Principal V2 no DEV
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/validar-oceano-v2-dev.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Conferir arquivo original e validar gerador de V2
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          PGFLOW_TARGET: dev
+        run: node --expose-gc --max-old-space-size=5500 .github/pgflow-oceano-v2.mjs

@@ -19,8 +19,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Gerar, validar e atualizar a implantação existente
+      - name: Preparar arquivo privado na conta do PGFlow
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
-        run: node --expose-gc --max-old-space-size=5500 .github/pgflow-publicar-forma-certa.mjs
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import {createRequire} from 'node:module';
+          import {initAuth} from './node_modules/@google/clasp/build/src/auth/auth.js';
+          const require=createRequire(import.meta.url);
+          const {google}=require('./node_modules/googleapis');
+          const authPath=path.join(os.homedir(),'.clasprc.json');
+          try {
+            fs.writeFileSync(authPath,JSON.stringify(JSON.parse(process.env.CLASPRC_JSON)),{mode:0o600});
+            const {credentials}=await initAuth({});
+            const drive=google.drive({version:'v3',auth:credentials});
+            const mimeType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+            await drive.files.create({requestBody:{name:'PGFLOW-DEV-STAGING-FORMA-CERTA-V2.xlsx',mimeType},media:{mimeType,body:'STAGING'},fields:'id'});
+            console.log('Staging privado criado.');
+          } catch(e) { console.error('Falha ao criar staging privado: '+(e.status||e.response?.status||'')); process.exitCode=1; }
+          finally { fs.rmSync(authPath,{force:true}); }
+          NODE
 

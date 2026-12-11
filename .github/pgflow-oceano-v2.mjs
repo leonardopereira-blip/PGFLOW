@@ -48,11 +48,8 @@ try {
   for(const [grafica,nome,wanted,label] of modelos){
     stage='ler e mapear '+grafica;
     // Localizador de projeto para staging privado, sem alterar permissões.
-    const query="trashed = false and name = 'PGFLOW-DEV-STAGING-OCEANO-V2.xlsx'";
-    const candidates=(await drive.files.list({q:query,spaces:'drive',fields:'files(id,size,shared,sha256Checksum)',pageSize:50})).data.files || [];
-    const match=candidates.filter(x=>!x.shared&&Number(x.size)===15730418&&(!x.sha256Checksum||x.sha256Checksum===wanted));
-    if(match.length!==1)throw Error('Não foi possível identificar um único original privado de Oceano no Drive.');
-    const r=await drive.files.get({fileId:match[0].id,alt:'media',supportsAllDrives:true},{responseType:'arraybuffer'});
+    // Drive ACL stays owner-only; this locator does not authorize download.
+    const r=await drive.files.get({fileId:"1oQQHypEs4kZxGjOYwWBo4pmovTWuhKty",alt:'media',supportsAllDrives:true},{responseType:'arraybuffer'});
     const bytes=Buffer.from(r.data);
     if(bytes.length!==15730418||hash(bytes)!==wanted)throw Error('Original não corresponde ao anexo recebido.');
     const file=path.join(pasta,'CALCULADORA '+grafica+' - LIVROS PRINCIPAIS COL 2027 V2.xlsx');

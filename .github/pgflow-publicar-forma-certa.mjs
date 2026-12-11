@@ -35,7 +35,7 @@ try {
     (d.entryPoints||[]).some(e=>e.entryPointType==='WEB_APP'));
   if(alvo.length!==1)throw Error('Implantação PGFlow /exec ambígua; nada foi alterado.');
   const baseVersao=Number(alvo[0].deploymentConfig.versionNumber);
-  if(!baseVersao)throw Error('Versão de produção não retornada.');
+  if(baseVersao!==137)throw Error('O /exec mudou desde a última conferência; nada foi publicado.');
   const base=await clasp.files.fetchRemote(baseVersao);
   const baseHashes=hashes(base);
   const src=base.map(f=>({...f}));
@@ -47,20 +47,10 @@ try {
   const originais={};
   for(const [grafica,nome,wanted,label] of modelos){
     stage='ler e mapear '+grafica;
-    let pageToken;
-    let bytes;
-    do{
-      const list=await drive.files.list({q:"trashed = false and name = '"+nome+"'",
-        orderBy:'createdTime desc',pageSize:25,pageToken,fields:'nextPageToken,files(id,size)',supportsAllDrives:true,includeItemsFromAllDrives:true});
-      for(const file of list.data.files||[]){
-        if(Number(file.size)!==15730312)continue;
-        const r=await drive.files.get({fileId:file.id,alt:'media',supportsAllDrives:true},{responseType:'arraybuffer'});
-        const candidate=Buffer.from(r.data);
-        if(hash(candidate)===wanted){bytes=candidate;break;}
-      }
-      pageToken=list.data.nextPageToken;
-    }while(!bytes && pageToken);
-    if(!bytes)throw Error('Original exato não localizado na conta do PGFlow.');
+    // Localizador de projeto para staging privado, sem alterar permissões.
+    const r=await drive.files.get({fileId:'1NmxNP70ulYy7KKxZiuTCKEOZIl4uCl2D',alt:'media',supportsAllDrives:true},{responseType:'arraybuffer'});
+    const bytes=Buffer.from(r.data);
+    if(bytes.length!==15730312||hash(bytes)!==wanted)throw Error('Original não corresponde ao anexo recebido.');
     const file=path.join(pasta,'CALCULADORA '+grafica+' - LIVROS PRINCIPAIS COL 2027 V2.xlsx');
     fs.writeFileSync(file,bytes);originais[grafica]=file;
     const result=execFileSync(process.execPath,['--max-old-space-size=6000','tools/mapear-molde.cjs',file,label+'PrincipalCalc'],

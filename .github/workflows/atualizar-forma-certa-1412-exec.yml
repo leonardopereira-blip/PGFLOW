@@ -26,3 +26,5 @@ jobs:
         run: node --expose-gc --max-old-space-size=5500 .github/pgflow-atualizar-forma-certa-1412.mjs
 
 # Usar o staging privado criado com a conta do aplicativo.
+
+# Usar a cópia privada criada pela conta de publicação.

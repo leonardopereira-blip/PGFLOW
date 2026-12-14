@@ -52,7 +52,7 @@ try {
     if(!modules.has(n))throw Error('Dependência real ausente: '+n);
     vm.runInContext(modules.get(n),ctx,{filename:n+'.js'});
   }
-  const chamadas=vm.runInContext(String.raw`(function(g,escolhidas,mistas){
+  const chamadas=vm.runInContext(String.raw`(function(g,escolhidas,mistas,modo){
     var ks=['200713648','SKU-TESTE-02','SKU-TESTE-03'], tech=['DIGITAL','PLANA','ROTATIVA'];
     var tecs=new Map(ks.map(function(k,i){return [k,mistas?tech[i]:escolhidas[0]];})), nums={};
     ks.forEach(function(k,i){nums[k]={avulso:i+1,kit:10,maleta:3,total:i+14};});
@@ -62,29 +62,34 @@ try {
     _reSpConstrucaoNC_=function(){return nc;};
     var params={};
     var campos=['CAPA','FORRO / GUARDAS','MIOLO PRINCIPAL','MIOLO DO PROFESSOR','ENCARTES','ADESIVOS','AJUSTE DE PAPEL'];
-    tech.forEach(function(t){params[t]={'SERVIÇO GRÁFICO - ACABAMENTO|Fornecedor':t,
+    tech.forEach(function(t){if(modo===0||modo===1&&t!==escolhidas[0]||modo===3&&t===escolhidas[0])return;params[t]={'SERVIÇO GRÁFICO - ACABAMENTO|Fornecedor':t,
       'SERVIÇO GRÁFICO - MANUSEIO & FORMAÇÃO DE KITS|Fornecedor':t};
-      campos.forEach(function(k){params[t][t+' - '+k+'|Fornecimento']='GRÁFICA';});});
+      campos.forEach(function(k){params[t][t+' - '+k+'|Fornecimento']=modo===4?(t==='DIGITAL'?'GRÁFICA':t==='PLANA'?'ARCO':'ARCO TRIANG'):'GRÁFICA';});});
     var vazio={headers:[],linhas:[]};
     try{return _principalLivros_({espec:vazio,tiragem:vazio,arvore:vazio,tecnologias:tecs,
       miolosPadrao:new Map(),total:45},{graficas:[g],tecnologias:escolhidas,parametros:params});}
     finally{_reSpConstrucaoNC_=original;}
   })`,ctx);
 
-  const cases=[['DIGITAL',false],['PLANA',false],['ROTATIVA',false],['DIGITAL',true]];
-  const sample=['200713648','SKU-TESTE-02','SKU-TESTE-03'];
-  console.log('VERSAO_ATIVA '+baseVersao);
-  const lines=principal.source.split('\n');for(let i=0;i<lines.length;i++)if(/pedido\.tecnologias|CALC Digital|CALC Plana|CALC Rotativa|function _principalLivros_|tecnologias\.indexOf/.test(lines[i])&&!/token|senha|password|https?:/i.test(lines[i]))console.log('REGRA '+(i+1)+' '+lines[i].trim().slice(0,450));
-  for(const [tec,mistas] of cases)try{
-    const built=chamadas('FORMA CERTA',[tec],mistas);
-    const out={};
-    for(const p of mx.lerZip(built.calc.getBytes(),n=>/^xl\/worksheets\/sheet[2-5]\.xml$/.test(n))){
-      const xml=p.dados.toString('utf8');const count={};
-      for(const id of sample)count[id]=xml.split(id).length-1;
-      const sel=Array.from(xml.matchAll(/<c\b[^>]*\br="Z[6-8]"[^>]*>([\s\S]*?)<\/c>/g)).map(m=>m[1].slice(0,120));
-      out[p.nome]={count,sel};
-    }
-    console.log(JSON.stringify({tec,mistas,skus:built.skus,tiragem:built.tiragem,out}));
-  }catch(e){console.log(JSON.stringify({tec,mistas,erro:String(e.message).slice(0,250)}));}
-} catch(e){console.error('TESTE FALHOU: '+String(e.message).slice(0,250));process.exitCode=1;}
+
+console.log('VERSAO '+baseVersao);
+const lines=principal.source.split('\n');
+for(let i=140;i<235&&i<lines.length;i++)if(!/token|senha|password|https?:/i.test(lines[i]))console.log('P'+(i+1)+' '+lines[i].slice(0,500));
+function cells(built){
+ const out={};
+ for(const obj of mx.lerZip(built.calc.getBytes(),n=>/^xl\/worksheets\/sheet[2-7]\.xml$/.test(n))){
+ const xml=obj.dados.toString('utf8'), o={};for(const m of xml.matchAll(/<c\b([^>]*?)\s*(?:\/>|>([\s\S]*?)<\/c>)/g)){
+  const ref=/\br="([A-Z]+[0-9]+)"/.exec(m[1])?.[1];if(ref&&/^[A-Z]+[5-8]$/.test(ref)&&m[2])o[ref]=m[2];
+ }out[obj.nome]=o;
+ }return out;
+}
+for(const tec of ['DIGITAL','PLANA','ROTATIVA']){
+ const runs=[0,1,3,4].map(mode=>cells(chamadas('FORMA CERTA',[tec],false,mode)));
+ for(const sh of Object.keys(runs[0])){
+   const data=runs.map(x=>x[sh]);const dif=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>a[k]!==b[k]).map(k=>[k,b[k]??null]).filter(([k])=>/^[A-Z]+6$/.test(k));
+   if(sh.includes('sheet2'))console.log('HEAD '+JSON.stringify(Object.entries(data[0]).filter(([k])=>k.endsWith('5')).map(([k,v])=>[k,v.slice(0,140)])));
+   console.log('TEST '+JSON.stringify({tec,sh,selecionada:dif(data[0],data[1]),outras:dif(data[0],data[2]),todas:dif(data[0],data[3])}));
+ }
+}
+} catch(e){console.error('TESTE FALHOU '+String(e.message).slice(0,250));process.exitCode=1;}
 finally {fs.rmSync(authPath,{force:true});fs.rmSync(pasta,{recursive:true,force:true});}

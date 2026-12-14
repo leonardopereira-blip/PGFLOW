@@ -1,0 +1,22 @@
+name: Conferir tecnologias Principal V2 atual, somente leitura
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/verificar-tecnologias-principal-exec.yml']
+permissions:
+  contents: read
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Gerar amostra local com fontes da versão ativa
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: node --expose-gc --max-old-space-size=5500 .github/pgflow-verificar-tecnologias.mjs

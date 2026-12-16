@@ -1,0 +1,30 @@
+name: Publicar Oceano 16-12 Principal V2 no exec
+on:
+  push:
+    branches: [principal-v2-isolamento]
+    paths: ['.github/workflows/atualizar-oceano-1612-exec.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pgflow-testes
+  cancel-in-progress: false
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validar proteção e publicar na implantação existente
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          PGFLOW_TARGET: exec
+        run: node --expose-gc --max-old-space-size=5500 .github/pgflow-atualizar-oceano-1612.mjs
+
+# Usar o staging privado criado com a conta do aplicativo.
+
+# Usar a cópia privada criada pela conta de publicação.

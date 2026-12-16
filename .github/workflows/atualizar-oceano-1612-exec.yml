@@ -28,3 +28,5 @@ jobs:
 # Usar o staging privado criado com a conta do aplicativo.
 
 # Usar a cópia privada criada pela conta de publicação.
+
+# Validar pelo staging privado da conta de implantação.

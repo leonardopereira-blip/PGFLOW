@@ -11,7 +11,7 @@ import {initClaspInstance} from '../node_modules/@google/clasp/build/src/core/cl
 const require=createRequire(import.meta.url);
 const {google}=require('../node_modules/googleapis');
 const mx=require('../tools/molde-node.cjs');
-const modelos = [['OCEANO','1rgsx_Sp9gyOeP6dzuTDIUOvlBZzC0SmE','36764500b8565502495e26aa9a06c9f4cc1334ac75f8a1cc10ff57fc0c06cbad','Oceano']];
+const modelos = [['OCEANO','123B2PgWbH3fjHgpU4Wqw4BN4SmrTIN6o','36764500b8565502495e26aa9a06c9f4cc1334ac75f8a1cc10ff57fc0c06cbad','Oceano']];
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const key=f=>f.type+':'+f.remotePath;
 const hashes=files=>Object.fromEntries(files.map(f=>[key(f),hash(f.source.replace(/\r\n/g,'\n'))]));
